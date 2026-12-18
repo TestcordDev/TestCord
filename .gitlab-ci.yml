@@ -108,19 +108,9 @@ sync_github:
         git fetch --unshallow
       fi
       export GIT_TERMINAL_PROMPT=0
-      askpass=$(mktemp)
-      trap 'rm -f "$askpass"' EXIT
-      cat <<'EOF' > "$askpass"
-      #!/bin/sh
-      case "$1" in
-        *Username*) printf '%s\n' "x-access-token" ;;
-        *Password*) printf '%s\n' "$GITHUB_TOKEN" ;;
-      esac
-      EOF
-      chmod +x "$askpass"
-      export GIT_ASKPASS="$askpass"
+      helper='!f() { if [ "$1" = "get" ]; then printf "username=x-access-token\npassword=%s\n" "$GITHUB_TOKEN"; fi; }; f'
       if [ -n "${CI_COMMIT_TAG:-}" ]; then
-        git push --force "$GITHUB_REPO_URL" "${CI_COMMIT_SHA}:refs/tags/${CI_COMMIT_TAG}"
+        git -c credential.helper= -c credential.helper="$helper" push --force "$GITHUB_REPO_URL" "${CI_COMMIT_SHA}:refs/tags/${CI_COMMIT_TAG}"
       elif [ -n "${CI_COMMIT_BRANCH:-}" ]; then
-        git push --force "$GITHUB_REPO_URL" "${CI_COMMIT_SHA}:refs/heads/${CI_COMMIT_BRANCH}"
+        git -c credential.helper= -c credential.helper="$helper" push --force "$GITHUB_REPO_URL" "${CI_COMMIT_SHA}:refs/heads/${CI_COMMIT_BRANCH}"
       fi
