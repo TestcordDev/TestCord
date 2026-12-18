@@ -16,6 +16,7 @@ import { makeRange, OptionType } from "@utils/types";
 import { MaskedLink, Select, showToast, TextInput, Toasts } from "@webpack/common";
 
 import { defineModuleSettings } from "../moduleSettings";
+import { clearCiderLyricsCache } from "./cider/lyricsCache";
 import hoverOnlyStyle from "./hoverOnly.css?managed";
 import betterSpotifyControlsStyle from "./spotify/betterSpotifyControls.css?managed";
 import { clearLyricsCache, removeTranslations } from "./spotify/lyrics/api";
@@ -30,7 +31,7 @@ const sliderOptions = {
 export function toggleHoverControls(value: boolean) {
     (value ? enableStyle : disableStyle)(hoverOnlyStyle);
     if (!value) {
-        document.querySelectorAll("#vc-spotify-player, #eq-tdl-player").forEach(player => {
+        document.querySelectorAll("#vc-spotify-player, #eq-tdl-player, #eq-strawberry-player, #vc-cider-player").forEach(player => {
             player.classList.remove("vc-ctrl-active");
         });
     }
@@ -239,6 +240,7 @@ export const settings = defineModuleSettings("MusicControls", {
                 color={ButtonCompat.Colors.RED}
                 onClick={() => {
                     clearLyricsCache();
+                    clearCiderLyricsCache();
                     showToast({ text: "Lyrics cache purged", variant: "success" });
                 }}
             >
@@ -368,5 +370,39 @@ export const settings = defineModuleSettings("MusicControls", {
         type: OptionType.STRING,
         description: "Custom path to strawberry executable (optional)",
         default: "",
+    },
+
+    ciderSectionTitle: {
+        type: OptionType.COMPONENT,
+        component: () => (
+            <section>
+                <HeadingSecondary>Cider (Apple Music)</HeadingSecondary>
+            </section>
+        )
+    },
+    showCiderControls: {
+        description: "Show Cider Player",
+        type: OptionType.BOOLEAN,
+        default: false,
+    },
+    showCiderLyrics: {
+        description: "Show Cider Synced Lyrics",
+        type: OptionType.BOOLEAN,
+        default: false,
+    },
+    ciderFollowLyrics: {
+        description: "Scroll the Cider lyrics view to follow the current line",
+        type: OptionType.BOOLEAN,
+        default: true,
+    },
+    ciderRichPresence: {
+        description: "Publish Cider playback as Discord Rich Presence (turn off Cider's own Rich Presence first)",
+        type: OptionType.BOOLEAN,
+        default: false,
+    },
+    ciderSharePresenceLyrics: {
+        description: "Include the current synced lyric line in your Discord activity",
+        type: OptionType.BOOLEAN,
+        default: false,
     }
 });

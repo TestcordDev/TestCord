@@ -13,11 +13,17 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { FormSwitch } from "@components/FormSwitch";
 import { Paragraph } from "@components/Paragraph";
-import { Devs, EquicordDevs } from "@utils/constants";
+import { Devs, EquicordDevs, TestcordDevs } from "@utils/constants";
 import type { RenderModalProps } from "@vencord/discord-types";
 import { Modal, openModalLazy, React, Select, showToast, Slider, Toasts, useState } from "@webpack/common";
 
 import type { UserAreaModule } from "../types";
+import { CiderLyrics } from "./cider/CiderLyrics";
+import { CiderPlayer } from "./cider/CiderPlayer";
+import { clearCiderLyricsCache } from "./cider/lyricsCache";
+import { clearPlaybackConnection as clearCiderPlaybackConnection } from "./cider/playback";
+import { closeCiderModal, openCiderModal } from "./cider/Player";
+import { configureCiderPresence, startCiderPresence, stopCiderPresence } from "./cider/presence";
 import { Input } from "./Input";
 import { settings, toggleBetterSpotifyControls, toggleHoverControls } from "./settings";
 import { clearLyricsCache, migrateOldLyrics } from "./spotify/lyrics/api";
@@ -53,7 +59,7 @@ export function resetCtrlState() {
 
 function updatePlayerCtrlState() {
     const isCtrlActive = isToggled !== isCtrlHeld;
-    const players = document.querySelectorAll("#vc-spotify-player, #eq-tdl-player, #eq-strawberry-player");
+    const players = document.querySelectorAll("#vc-spotify-player, #eq-tdl-player, #eq-strawberry-player, #vc-cider-player");
     players.forEach(player => {
         if (isCtrlActive) {
             player.classList.add("vc-ctrl-active");
@@ -133,6 +139,9 @@ export async function startMusicControls() {
     }
     toggleHoverControls(settings.store.hoverControls);
     toggleBetterSpotifyControls(settings.store.betterSpotifyControls);
+    if (settings.store.ciderRichPresence) {
+        startCiderPresence(settings.store.ciderSharePresenceLyrics);
+    }
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
     window.addEventListener("blur", handleWindowBlur);
@@ -151,6 +160,9 @@ export function stopMusicControls() {
     stopTidalStore();
     stopStrawberryLrcStore();
     stopStrawberryStore();
+    stopCiderPresence();
+    closeCiderModal();
+    clearCiderPlaybackConnection();
 }
 
 export const musicControlsPatches = [
@@ -188,6 +200,8 @@ export function MusicControlsComponent({ isPreview }: { isPreview: boolean; }) {
         showSpotifyControls,
         showStrawberryControls,
         showStrawberryLyrics,
+        showCiderControls,
+        showCiderLyrics,
         lyricsPosition
     } = settings.use([
         "showTidalControls",
@@ -196,6 +210,8 @@ export function MusicControlsComponent({ isPreview }: { isPreview: boolean; }) {
         "showSpotifyControls",
         "showStrawberryControls",
         "showStrawberryLyrics",
+        "showCiderControls",
+        "showCiderLyrics",
         "lyricsPosition",
     ]);
 
@@ -215,6 +231,10 @@ export function MusicControlsComponent({ isPreview }: { isPreview: boolean; }) {
                 {showStrawberryLyrics && lyricsPosition === "above" && <StrawberryLyrics />}
                 {showStrawberryControls && <StrawberryPlayer />}
                 {showStrawberryLyrics && lyricsPosition === "below" && <StrawberryLyrics />}
+
+                {showCiderLyrics && lyricsPosition === "above" && <CiderLyrics />}
+                {showCiderControls && <CiderPlayer />}
+                {showCiderLyrics && lyricsPosition === "below" && <CiderLyrics />}
 
                 {showSpotifyLyrics && lyricsPosition === "above" && <SpotifyLyrics />}
                 {showSpotifyControls && <SpotifyPlayer fiveMinuteHide={settings.store.fiveMinuteHide} isPreview={isPreview} />}
@@ -240,6 +260,11 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
         "strawberryWebsocketUrl",
         "strawberryHttpUrl",
         "strawberryBinaryPath",
+        "showCiderControls",
+        "showCiderLyrics",
+        "ciderFollowLyrics",
+        "ciderRichPresence",
+        "ciderSharePresenceLyrics",
         "hoverControls",
         "lyricsPosition",
         "lyricsProvider",
@@ -251,7 +276,7 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
         "fiveMinuteHide",
     ]);
 
-    const [tab, setTab] = useState<"spotify" | "tidal" | "strawberry" | "lyrics">("spotify");
+    const [tab, setTab] = useState<"spotify" | "tidal" | "strawberry" | "cider" | "lyrics">("spotify");
     const handleClose = () => (modalProps?.onClose ?? onClose)?.();
     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
     const [sliderKey, setSliderKey] = useState(0);
@@ -302,6 +327,12 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
                     className={`vc-pl-subtab ${tab === "strawberry" ? "active" : ""}`}
                 >
                     Strawberry
+                </div>
+                <div
+                    onClick={() => setTab("cider")}
+                    className={`vc-pl-subtab ${tab === "cider" ? "active" : ""}`}
+                >
+                    Cider
                 </div>
                 <div
                     onClick={() => setTab("lyrics")}
@@ -468,6 +499,83 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
                     </div>
                 )}
 
+                {tab === "cider" && (
+                    <div style={{ display: "grid", gap: "10px" }}>
+                        <Card variant="primary">
+                            <FormSwitch
+                                title="Show Cider Controls"
+                                description="Display Cider (Apple Music) playback controls and seek bar in the user panel."
+                                value={s.showCiderControls}
+                                onChange={v => { settings.store.showCiderControls = v; forceUpdate(); }}
+                            />
+                            <FormSwitch
+                                title="Show Cider Synced Lyrics"
+                                description="Display Cider's synchronized karaoke lyrics above or below the player."
+                                value={s.showCiderLyrics}
+                                onChange={v => { settings.store.showCiderLyrics = v; forceUpdate(); }}
+                            />
+                            <FormSwitch
+                                title="Auto-Follow Lyrics in Modal"
+                                description="Automatically scroll the full Cider lyrics modal to keep the active line centered."
+                                value={s.ciderFollowLyrics}
+                                onChange={v => { settings.store.ciderFollowLyrics = v; forceUpdate(); }}
+                            />
+                            <FormSwitch
+                                title="Discord Rich Presence"
+                                description="Publish Cider playback as Discord Rich Presence. Turn off Cider's own Rich Presence first (Cider Settings → Connectivity → Discord Rich Presence) so the two do not compete."
+                                value={s.ciderRichPresence}
+                                onChange={v => {
+                                    settings.store.ciderRichPresence = v;
+                                    if (v) startCiderPresence(settings.store.ciderSharePresenceLyrics);
+                                    else stopCiderPresence();
+                                    forceUpdate();
+                                }}
+                                hideBorder={!s.ciderRichPresence}
+                            />
+                            {s.ciderRichPresence && (
+                                <FormSwitch
+                                    title="Share Current Lyric in Rich Presence"
+                                    description="Include the current synced lyric line in your Discord activity. Anyone who can see your activity can see it."
+                                    value={s.ciderSharePresenceLyrics}
+                                    onChange={v => {
+                                        settings.store.ciderSharePresenceLyrics = v;
+                                        configureCiderPresence(v);
+                                        forceUpdate();
+                                    }}
+                                    hideBorder
+                                />
+                            )}
+                            <Flex gap={8} style={{ paddingTop: "10px", flexWrap: "wrap" }}>
+                                <Button
+                                    variant="primary"
+                                    size="small"
+                                    onClick={() => openCiderModal("Player")}
+                                >
+                                    Open Cider Player & Connection Setup
+                                </Button>
+                                <Button
+                                    variant="secondary"
+                                    size="small"
+                                    onClick={() => openCiderModal("Lyrics")}
+                                >
+                                    Open Cider Lyrics
+                                </Button>
+                            </Flex>
+                        </Card>
+                        <Card variant="primary">
+                            <Paragraph style={{ fontSize: "12px", lineHeight: "1.5em", color: "var(--text-muted)" }}>
+                                <strong>How Cider Integration Works:</strong>
+                                <br />
+                                • Requires <strong>Cider 2</strong> running with its local API enabled on <code>http://127.0.0.1:10767</code> (TestCord desktop only).
+                                <br />
+                                • Click <strong>Open Cider Player &amp; Connection Setup</strong> to approve TestCord in Cider or enter an API token (<code>Settings → Connectivity → API Tokens</code>).
+                                <br />
+                                • Grant <strong>Playback</strong>, <strong>Lyrics</strong>, <strong>Queue</strong>, <strong>Library</strong>, and <strong>Audio</strong> scopes for full controls, synced karaoke lyrics, queue management, Apple Music search, and audio settings.
+                            </Paragraph>
+                        </Card>
+                    </div>
+                )}
+
                 {tab === "lyrics" && (
                     <div style={{ display: "grid", gap: "10px" }}>
                         <Card variant="primary">
@@ -606,6 +714,7 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
                                     size="small"
                                     onClick={() => {
                                         clearLyricsCache();
+                                        clearCiderLyricsCache();
                                         refreshSpotifyLyrics();
                                         showToast("Lyrics cache purged", Toasts.Type.SUCCESS);
                                         forceUpdate();
@@ -629,10 +738,10 @@ export function openMusicControlsSettings() {
 export const musicControlsModule: Omit<UserAreaModule, "order" | "enabled"> = {
     id: "music-controls",
     name: "Music Controls",
-    description: "Spotify, Tidal & Strawberry playback controls, song progress, and synced lyrics right in your user panel.",
-    authors: [Devs.Ven, Devs.afn, Devs.KraXen72, Devs.Av32000, Devs.nin0dev, Devs.thororen, EquicordDevs.vmohammad, Devs.Joona],
-    version: "2.1.0",
-    tags: ["Media", "Audio", "Spotify", "Tidal", "Strawberry"],
+    description: "Spotify, Tidal, Strawberry & Cider playback controls, song progress, and synced lyrics right in your user panel.",
+    authors: [Devs.Ven, Devs.afn, Devs.KraXen72, Devs.Av32000, Devs.nin0dev, Devs.thororen, EquicordDevs.vmohammad, Devs.Joona, TestcordDevs.x2b],
+    version: "2.2.0",
+    tags: ["Media", "Audio", "Spotify", "Tidal", "Strawberry", "Cider", "Apple Music"],
     position: "above",
     render: () => <MusicControlsComponent isPreview={false} />,
     onEnable: startMusicControls,
@@ -641,6 +750,8 @@ export const musicControlsModule: Omit<UserAreaModule, "order" | "enabled"> = {
 };
 
 export { settings };
+export type { Track as CiderTrack } from "./cider/api";
+export { openCiderModal } from "./cider/Player";
 export type { Track as SpotifyTrack } from "./spotify/SpotifyStore";
 export { SpotifyStore } from "./spotify/SpotifyStore";
 export type { StrawberryTrack } from "./strawberry/StrawberryStore";

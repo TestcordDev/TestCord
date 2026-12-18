@@ -1,0 +1,464 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/* ── User-panel player card (#vc-cider-player) ───────────────────────────── */
+
+#vc-cider-player {
+    padding: 12px;
+    background: var(--background-base-low);
+    margin: 0;
+    border-top-left-radius: 10px;
+    border-top-right-radius: 10px;
+
+    --vc-cider-accent: #fa233b;
+    --vc-cider-slider-gradient: linear-gradient(to right, #fa233b 80%, #fb5c74 100%);
+    --vc-cider-accent-90: color-mix(in hsl, var(--vc-cider-accent), transparent 90%);
+    --vc-cider-accent-80: color-mix(in hsl, var(--vc-cider-accent), transparent 80%);
+}
+
+#vc-cider-info-wrapper {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: 3em;
+    gap: 0.5em;
+}
+
+#vc-cider-info-wrapper img {
+    height: 90%;
+    object-fit: contain;
+}
+
+#vc-cider-album-expanded-wrapper img {
+    width: 100%;
+    border-radius: var(--radius-sm, 4px);
+    object-fit: contain;
+    cursor: pointer;
+}
+
+#vc-cider-album-image {
+    width: 42px;
+    height: 42px;
+    border-radius: 3px;
+    object-fit: cover;
+    flex-shrink: 0;
+    transition: filter 0.2s;
+}
+
+#vc-cider-album-image:hover {
+    filter: brightness(1.15);
+    cursor: pointer;
+}
+
+.vc-cider-cover-placeholder {
+    width: 42px;
+    height: 42px;
+    border-radius: 3px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    background: var(--background-mod-subtle, var(--background-secondary));
+    color: var(--vc-cider-accent);
+    cursor: pointer;
+}
+
+#vc-cider-titles {
+    display: flex;
+    flex-direction: column;
+    padding: 0.2rem;
+    align-items: flex-start;
+    place-content: flex-start center;
+    overflow: hidden;
+    min-width: 0;
+    flex: 1;
+}
+
+#vc-cider-song-title {
+    color: var(--text-strong, var(--text-default));
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+#vc-cider-song-title:hover {
+    text-decoration: underline;
+}
+
+.vc-cider-secondary-song-info {
+    font-size: 12px;
+    color: var(--text-muted, var(--text-default));
+}
+
+.vc-cider-ellipoverflow {
+    white-space: nowrap;
+    overflow: hidden;
+    width: 100%;
+    text-overflow: ellipsis;
+}
+
+.vc-cider-panel-problem {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--text-danger);
+}
+
+#vc-cider-progress-bar {
+    position: relative;
+    color: var(--text-default);
+    width: 100%;
+    margin: 0.5em 0;
+    margin-bottom: 5px;
+}
+
+#vc-cider-progress-bar > [class*="slider"] {
+    flex-grow: 1;
+    width: 100%;
+    padding: 0 !important;
+}
+
+#vc-cider-progress-bar > [class*="slider"] [class*="bar"] {
+    height: 3px !important;
+    top: calc(12px - 4px / 2 + var(--bar-offset, 0px));
+}
+
+#vc-cider-progress-bar > [class*="slider"] [class*="barFill"] {
+    background-image: var(--vc-cider-slider-gradient);
+}
+
+#vc-cider-progress-bar > [class*="slider"]:hover [class*="barFill"] {
+    background-image: var(--vc-cider-slider-gradient);
+}
+
+#vc-cider-progress-bar > [class*="slider"] [class*="grabber"] {
+    background-color: var(--vc-cider-accent);
+    width: 12px !important;
+    height: 12px !important;
+    margin-top: calc(13px / -2 + var(--bar-offset, 0px) / 2);
+    margin-left: -0.5px;
+    border: unset;
+    color: var(--interactive-icon-default);
+    opacity: 0;
+    transition: opacity 0.1s;
+}
+
+#vc-cider-progress-bar:hover > [class*="slider"] [class*="grabber"] {
+    opacity: 1;
+}
+
+.vc-cider-progress-time {
+    margin-top: 8px;
+    font-family: var(--font-code);
+    font-size: 12px;
+    top: 10px;
+    position: absolute;
+}
+
+.vc-cider-time-left {
+    left: 0;
+}
+
+.vc-cider-time-right {
+    right: 0;
+}
+
+.vc-cider-button-row {
+    justify-content: center;
+    margin-top: 14px;
+}
+
+.vc-cider-button {
+    margin: 0 2px;
+    border-radius: var(--radius-sm, 4px);
+    background: none;
+    border: 0;
+    color: var(--interactive-icon-default, var(--interactive-normal));
+    padding: 0;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    position: relative;
+    cursor: pointer;
+}
+
+.vc-cider-button:hover:not(:disabled) {
+    color: var(--interactive-icon-hover, var(--interactive-hover));
+    background-color: var(--background-mod-strong, var(--background-modifier-hover));
+}
+
+.vc-cider-button:disabled {
+    cursor: default;
+    opacity: 0.45;
+}
+
+.vc-cider-button svg {
+    height: 22px;
+    width: 22px;
+}
+
+.vc-cider-button-active {
+    background-color: var(--vc-cider-accent-90);
+    color: var(--vc-cider-accent);
+}
+
+.vc-cider-button-active:hover:not(:disabled) {
+    background-color: var(--vc-cider-accent-80);
+    color: var(--vc-cider-accent);
+}
+
+.vc-cider-repeat-1 {
+    font-size: 70%;
+    font-weight: 700;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-55%, -50%);
+}
+
+/* ── User-panel synced lyrics strip ──────────────────────────────────────── */
+
+.vc-cider-panel-lyrics {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 6px 10px;
+    gap: 2px;
+    border: 0;
+    border-radius: 0;
+    background: var(--background-base-low);
+    color: var(--text-default, var(--text-normal));
+    font-family: var(--font-primary);
+    cursor: pointer;
+    font: inherit;
+    text-align: center;
+    box-sizing: border-box;
+}
+
+.vc-cider-panel-lyrics:hover {
+    background: color-mix(in srgb, var(--brand-500, var(--text-strong)) 7%, var(--background-base-low));
+}
+
+.vc-cider-dock-line {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted, var(--text-default));
+    font-size: 12px;
+    line-height: 1.45;
+    opacity: 0.8;
+    transition: color 0.22s ease, opacity 0.22s ease, filter 0.22s ease;
+}
+
+.vc-cider-dock-line-current {
+    color: var(--text-strong, var(--text-default));
+    font-weight: 500;
+    opacity: 1;
+    animation: vc-cider-line-in 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.vc-cider-dock-line .vc-cider-karaoke {
+    white-space: pre;
+}
+
+/* ── Full Cider modal & shared karaoke styling ───────────────────────────── */
+
+.vc-cider {
+    box-sizing: border-box;
+    color: var(--text-default, var(--text-normal));
+    font-family: var(--font-primary);
+    letter-spacing: normal;
+    text-transform: none;
+    display: grid;
+    gap: 14px;
+}
+
+.vc-cider h3 {
+    color: var(--text-strong, var(--text-default));
+    font-weight: 600;
+}
+
+.vc-cider p {
+    line-height: 1.45;
+}
+
+.vc-cider-row,
+.vc-cider-track,
+.vc-cider-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.vc-cider-row,
+.vc-cider-item {
+    flex-wrap: wrap;
+}
+
+.vc-cider-track img {
+    border-radius: var(--radius-sm, 4px);
+}
+
+.vc-cider-track p {
+    color: var(--text-muted, var(--text-default));
+    font-size: 12px;
+    line-height: 1.3;
+}
+
+.vc-cider-slider,
+.vc-cider-list,
+.vc-cider-section {
+    display: grid;
+    gap: 8px;
+}
+
+.vc-cider-slider input {
+    width: 100%;
+}
+
+.vc-cider-list {
+    max-height: 38vh;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.vc-cider-item {
+    padding: 6px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.vc-cider-item > span {
+    flex: 1 1 130px;
+}
+
+.vc-cider select {
+    padding: 4px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm, 4px);
+    background: var(--background-secondary);
+    color: inherit;
+    font: inherit;
+}
+
+.vc-cider-error {
+    color: var(--text-danger);
+}
+
+.vc-cider-lyric-list {
+    gap: 4px;
+    max-height: min(54vh, 520px);
+    padding: 6px;
+    border-radius: var(--radius-lg, 12px);
+    background: var(--background-base-lowest, var(--background-secondary));
+}
+
+.vc-cider-lyric {
+    padding: 10px 12px;
+    border-radius: var(--radius-md, 8px);
+    color: var(--text-muted, var(--text-default));
+    font-size: clamp(15px, 1.6vw, 19px);
+    font-weight: 500;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.vc-cider-lyric[aria-current="true"] {
+    background: var(--background-mod-subtle, var(--background-modifier-hover));
+    box-shadow: inset 3px 0 var(--brand-500, var(--text-strong));
+    color: var(--text-strong, var(--text-default));
+    animation: vc-cider-line-in 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.vc-cider-lyric p {
+    margin-top: 3px;
+    color: var(--text-muted, var(--text-default));
+    font-size: 13px;
+    font-weight: 400;
+}
+
+.vc-cider-lyric button {
+    display: flex;
+    margin-top: 8px;
+}
+
+.vc-cider-karaoke {
+    white-space: pre-wrap;
+}
+
+.vc-cider-karaoke-word {
+    display: inline-block;
+    color: var(--text-muted, var(--text-default));
+    transform-origin: center center;
+    transition:
+        color 0.16s ease,
+        text-shadow 0.16s ease,
+        transform 0.22s cubic-bezier(0.2, 0.9, 0.25, 1.2);
+    will-change: color, text-shadow, transform;
+}
+
+.vc-cider-karaoke-word[data-sung="true"],
+.vc-cider-karaoke-word[data-active="true"] {
+    color: var(--text-strong, var(--text-default));
+}
+
+.vc-cider-karaoke-word[data-sung="true"] {
+    transform: translateY(0) scale(1);
+}
+
+.vc-cider-karaoke-word[data-active="true"] {
+    transform: translateY(-1px) scale(1.055);
+    animation: vc-cider-word-glow 1.35s ease-in-out infinite;
+}
+
+@keyframes vc-cider-word-glow {
+    0%, 100% {
+        text-shadow: 0 0 5px color-mix(in srgb, var(--brand-500, var(--text-strong)) 35%, transparent);
+    }
+
+    50% {
+        text-shadow:
+            0 0 8px color-mix(in srgb, var(--brand-500, var(--text-strong)) 60%, transparent),
+            0 0 14px color-mix(in srgb, var(--brand-500, var(--text-strong)) 25%, transparent);
+    }
+}
+
+@keyframes vc-cider-line-in {
+    from {
+        opacity: 0.55;
+        filter: blur(1.5px);
+        transform: translateY(3px);
+    }
+
+    to {
+        opacity: 1;
+        filter: blur(0);
+        transform: translateY(0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vc-cider-karaoke-word,
+    .vc-cider-dock-line {
+        transition: none;
+    }
+
+    .vc-cider-karaoke-word[data-active="true"],
+    .vc-cider-dock-line-current,
+    .vc-cider-lyric[aria-current="true"] {
+        animation: none;
+        transform: none;
+    }
+}
+
+@media (forced-colors: active) {
+    .vc-cider-karaoke-word[data-sung="true"],
+    .vc-cider-karaoke-word[data-active="true"] {
+        color: HighlightText;
+        text-shadow: none;
+    }
+}

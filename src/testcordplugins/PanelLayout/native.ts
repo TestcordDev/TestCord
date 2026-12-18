@@ -446,3 +446,46 @@ export async function fetchSpicyLyrics(
         };
     }
 }
+
+const CIDER_API_PATH_RE = /^\/api\/v2\/(?:auth\/request|client\/info|playback(?:\/[a-z-]+){0,2}|queue(?:\/[a-z0-9-]+){0,2}|audio\/(?:volume|crossfade|automix|atmos|listening-mode|capture)|library(?:\/[a-zA-Z0-9._-]+){1,3}|playlists|amapi\/search|lyrics(?:\/[a-zA-Z0-9._-]+){1,3})$/;
+
+export async function ciderRequest(
+    _: IpcMainInvokeEvent,
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+    path: string,
+    token?: string,
+    body?: Record<string, unknown>
+) {
+    const url = new URL("http://127.0.0.1:10767/api/v2/" + path);
+    if (!CIDER_API_PATH_RE.test(url.pathname)) {
+        return { error: { code: "INVALID_REQUEST", message: "Invalid Cider API path." } };
+    }
+
+    const timeout = path === "auth/request" ? 130_000 : path.startsWith("lyrics/") ? 65_000 : 35_000;
+    try {
+        const response = await fetch(url, {
+            method,
+            headers: {
+                ...(token && { apptoken: token }),
+                ...(body && { "Content-Type": "application/json" })
+            },
+            body: body && JSON.stringify(body),
+            redirect: "error",
+            signal: AbortSignal.timeout(timeout)
+        });
+        const result = await response.text();
+        if (!result && response.ok) return { data: null };
+        const json = JSON.parse(result);
+        if (response.ok || json?.error?.message) return json;
+        if (json?.error === "UNAUTHORIZED_APP_TOKEN") {
+            return { error: { code: json.error, message: "Cider rejected the saved token. Forget the connection, then connect again." } };
+        }
+        return { error: { code: "HTTP_ERROR", message: `Cider responded with HTTP ${response.status}.` } };
+    } catch (error) {
+        return {
+            error: error instanceof Error && error.name === "TimeoutError"
+                ? { code: "TIMEOUT", message: "Cider took too long to respond." }
+                : { code: "UNAVAILABLE", message: "Could not contact the Cider v2 API. Check that Cider is running with its API enabled." }
+        };
+    }
+}
