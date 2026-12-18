@@ -213,7 +213,7 @@ export default definePlugin({
         {
             find: "data-popover-layer",
             replacement: {
-                match: /(\{refs:(\i),floatingStyles:\i,placement:\i,middlewareData:\i,update:\i,context:(\i)\}=\(0,\i\.\i\)\(\{)(nodeId:\i,placement:\i,open:\i,onOpenChange:\i,strategy:\i,middleware:\i,whileElementsMounted:.{0,180}?:void 0)(\}\);)(\i)\.useLayoutEffect\(\(\)=>\{null!=(\i)\?\2\.setPositionReference\(\{getBoundingClientRect:\(\)=>\7\}\):null!=(\i)&&\2\.setReference\(\8\)/,
+                match: /(\{refs:(\i),floatingStyles:\i,placement:\i,middlewareData:\i,update:\i,context:(\i)\}=\(0,\i\.\i\)\(\{)(nodeId:\i,placement:\i,open:\i,onOpenChange:\i,strategy:\i,middleware:\i,whileElementsMounted:.{0,180}?:void 0)(\}\);(?:\i\.useLayoutEffect\(\(\)=>\{[^}]*\},\[[^\]]*\]\),)?)(\i)\.useLayoutEffect\(\(\)=>\{null!=(\i)\?\2\.setPositionReference\(\{getBoundingClientRect:\(\)=>\7\}\):null!=(\i)&&\2\.setReference\(\8\)/,
                 replace: "_vcRef=$6.useMemo(()=>null!=$7?{getBoundingClientRect:()=>$7}:$8??void 0,[$7,$8]),$1elements:_vcRef?{reference:_vcRef}:void 0,$4$5$6.useLayoutEffect(()=>{null!=$7?_vcRef!==$3.elements.reference&&$2.setPositionReference(_vcRef):null!=$8&&$8!==$3.elements.reference&&$2.setReference($8)",
             }
         },
