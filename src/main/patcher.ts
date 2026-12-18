@@ -203,11 +203,13 @@ if (!IS_VANILLA) {
         app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
     }
 
-    if (!app.commandLine.hasSwitch("disable-gpu")) {
+    if (process.platform !== "darwin" && !app.commandLine.hasSwitch("disable-gpu")) {
         // Keep Chromium's default GPU rasterization and DWM VSync pacing enabled (without --enable-zero-copy):
         // forcing --disable-gpu-vsync causes uncapped variable-cadence DXGI presents that flicker on mixed-Hz/VRR
         // displays, while --disable-gpu-rasterization + 64MB cap triggers software tile seams and severe
         // SoftwareImageDecodeCache eviction thrashing when rich profile popouts open.
+        // Skip on macOS: Retina displays (2x DPR = 4x pixel area) + CoreAnimation IOSurface/Metal layers routinely
+        // exceed 128MB (32MB equivalent at 1x), causing TileManager to evict visible tiles mid-frame and flicker.
         if (!app.commandLine.hasSwitch("force-gpu-mem-available-mb")) {
             app.commandLine.appendSwitch("force-gpu-mem-available-mb", "128");
         }

@@ -112,8 +112,11 @@ test("ProfileEffects patch regex matches Discord module 971217 shape without TDZ
     assert.doesNotThrow(() => new Function("e", "l", "s", "d", "self", `${replaced};`));
 });
 
-test("main patcher preserves DWM VSync and default GPU rasterization with 128MB cap", () => {
+test("main patcher preserves DWM VSync and default GPU rasterization and skips 128MB cap on macOS", () => {
     assert.ok(!patcherSource.includes('appendSwitch("disable-gpu-vsync")'));
     assert.ok(!patcherSource.includes('appendSwitch("disable-gpu-rasterization")'));
-    assert.ok(patcherSource.includes('appendSwitch("force-gpu-mem-available-mb", "128")'));
+    assert.match(
+        patcherSource,
+        /if\s*\(\s*process\.platform\s*!==\s*"darwin"\s*&&\s*!app\.commandLine\.hasSwitch\("disable-gpu"\)\s*\)\s*\{[\s\S]*?appendSwitch\("force-gpu-mem-available-mb",\s*"128"\)/
+    );
 });
