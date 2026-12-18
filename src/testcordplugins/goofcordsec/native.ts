@@ -301,6 +301,17 @@ const REQUEST_INTERCEPTOR_SCRIPT = `
         /youtubei\\/v\\d\\/log_event/,
     ];
 
+    const allowedPatterns = [
+        /testcord\\.dev/i,
+        /videoplayback/i,
+        /discord-attachments/i,
+        /googleapis/i,
+        /search/i,
+        /api\\.spotify/i,
+        /discord\\.com\\/assets\\/sentry\\./i,
+        /sentry-ipc/i,
+    ];
+
     const badgeScienceEvents = [
         "running_game_heartbeat",
         "launch_game",
@@ -321,14 +332,40 @@ const REQUEST_INTERCEPTOR_SCRIPT = `
         // real tracking. Never intercept them.
         if (url.includes("source=badge_spoofer") || url.includes("x-badge-spoofer")) return false;
         if (isBadgeScienceUrl(url) && (window.__TESTCORD_BADGE_SPOOFER_ACTIVE__ || isBadgeBody(body))) return false;
+        if (allowedPatterns.some(p => p.test(url))) return false;
         return blockedPatterns.some(p => p.test(url));
+    };
+
+    const syntheticProps = ["readyState", "status", "statusText", "response", "responseText"];
+    const clearSyntheticXhr = (xhr) => {
+        for (const prop of syntheticProps) {
+            if (Object.prototype.hasOwnProperty.call(xhr, prop)) {
+                delete xhr[prop];
+            }
+        }
+    };
+    const settleBlockedXhr = (xhr) => {
+        const define = (prop, value) => Object.defineProperty(xhr, prop, { value, configurable: true });
+        queueMicrotask(() => {
+            if (!xhr._gcBlocked) return;
+            define("readyState", 4);
+            define("status", 204);
+            define("statusText", "No Content");
+            define("response", "");
+            define("responseText", "");
+            try { xhr.dispatchEvent(new Event("readystatechange")); } catch {}
+            try { xhr.dispatchEvent(new ProgressEvent("load")); } catch {}
+            try { xhr.dispatchEvent(new ProgressEvent("loadend")); } catch {}
+        });
     };
 
     // Intercept XMLHttpRequest
     const _xhrOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function(method, url, ...rest) {
         this._gcBlocked = false;
-        if (shouldBlock(url)) {
+        clearSyntheticXhr(this);
+        const normalizedUrl = typeof url === "string" ? url : url?.toString?.();
+        if (shouldBlock(normalizedUrl)) {
             this._gcBlocked = true;
             return;
         }
@@ -336,7 +373,10 @@ const REQUEST_INTERCEPTOR_SCRIPT = `
     };
     const _xhrSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.send = function(...args) {
-        if (this._gcBlocked) return;
+        if (this._gcBlocked) {
+            settleBlockedXhr(this);
+            return;
+        }
         return _xhrSend.call(this, ...args);
     };
     const _xhrSetHeader = XMLHttpRequest.prototype.setRequestHeader;
@@ -386,7 +426,9 @@ function injectInvidiousReplacer(win: BrowserWindow) {
 // ────────────────────────────────────────────────────────── request interceptor injection
 
 function injectRequestInterceptor(win: BrowserWindow) {
+    if (!getStore().firewall) return;
     void win.webContents.once("dom-ready", () => {
+        if (!isEnabled() || !getStore().firewall) return;
         void win.webContents.executeJavaScript(REQUEST_INTERCEPTOR_SCRIPT).catch(() => { /* noop */ });
     });
 }
