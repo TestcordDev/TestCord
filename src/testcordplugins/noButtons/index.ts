@@ -8,6 +8,7 @@ import { definePluginSettings } from "@api/Settings";
 import { TestcordDevs } from "@utils/constants";
 import { classNameToSelector } from "@utils/css";
 import { Logger } from "@utils/Logger";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin, { OptionType } from "@utils/types";
 import { filters, findCssClassesLazy, waitFor } from "@webpack";
 
@@ -25,6 +26,12 @@ const HeaderBarClasses = findCssClassesLazy("toolbar", "title", "upperContainer"
 
 let waitingForTextAreaClasses = false;
 let isRunning = false;
+let cancelDeferredInject: (() => void) | null = null;
+
+function cancelDeferredInjectCSS() {
+    cancelDeferredInject?.();
+    cancelDeferredInject = null;
+}
 
 function cssClass(classes: Record<string, string>, key: string, fallback: string): string {
     try {
@@ -35,6 +42,8 @@ function cssClass(classes: Record<string, string>, key: string, fallback: string
 }
 
 function updateState() {
+    if (!isRunning) return;
+    cancelDeferredInjectCSS();
     injectCSS();
 }
 
@@ -315,11 +324,16 @@ export default definePlugin({
     start() {
         logger.info("Plugin is starting");
         isRunning = true;
-        injectCSS();
+        cancelDeferredInjectCSS();
+        cancelDeferredInject = runAfterFirstRender(() => {
+            cancelDeferredInject = null;
+            if (isRunning) injectCSS();
+        }, { delayMs: 50 });
     },
     stop() {
         logger.info("Plugin is stopping");
         isRunning = false;
+        cancelDeferredInjectCSS();
         const styleElement = document.getElementById(STYLE_ELEMENT_ID);
         if (styleElement) {
             styleElement.remove();

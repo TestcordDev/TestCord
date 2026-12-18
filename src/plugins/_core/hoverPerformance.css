@@ -41,3 +41,17 @@ div:hover > .vc-pill-hover > .vc-pill-item {
 div:hover > .vc-pill-hover.vc-pill-sm > .vc-pill-item {
     height: 10px;
 }
+
+/* Discord keeps a permanent scroll-position layer on its main scroller and promotes scroll-fade overlays on hover.
+   Both flash black boxes on NVIDIA/Wayland, so keep them unlayered. */
+[class*="scroller_"] {
+    will-change: auto !important;
+}
+
+.has-webkit-scrollbar [class*="fade_"]:hover {
+    will-change: auto !important;
+}
+
+.scroller_0jpYct {
+    transform: none !important;
+}

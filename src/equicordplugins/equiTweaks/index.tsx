@@ -552,18 +552,18 @@ export default definePlugin({
             }
         },
         {
-            find: "badge_directory_closed",
+            find: "badge-directory-owned",
             replacement: [
                 {
                     match: /(\(\[\i\.\i\],\(\)=>null!=(\i)\?)(.{0,160}?\.getBadges\(\2\)(?:,\2\))?)(?=:\[\],\[\2\]\))/g,
                     replace: "$1$self.filterBadges($3,$2)"
                 },
                 {
-                    match: /(function \i\(\i\)\{)(?=let\{(?:transitionState:|selectedBadgeId:))/g,
+                    match: /(function \i\(\i\)\{)(?=let\s*(?:\i,)?\{(?:transitionState:|selectedBadgeId:))/g,
                     replace: "$1$self.useBadgeVisibility();"
                 },
                 {
-                    match: /(?<=,)(\i)=(\i)\?\?(\i)(?=,\i=!\i&&!\i)/,
+                    match: /(?<=,)(\i)=(\i)\?\?(\i)(?=;n\.useLayoutEffect\(\(\)=>\{w\(\{badge:\1,displayedUserId:\i,isSociallyNavigated:\i\}\))/,
                     replace: "$1=$self.visibleDirectoryBadge($2,$3,arguments[0]?.targetUserId)"
                 }
             ]

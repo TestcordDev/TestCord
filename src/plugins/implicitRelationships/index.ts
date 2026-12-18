@@ -20,7 +20,11 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { Constants, FluxDispatcher, GuildStore, RelationshipStore, SnowflakeUtils, UserAffinitiesStore, UserStore } from "@webpack/common";
+import { findLazy } from "@webpack";
+import { FluxDispatcher, GuildStore, RelationshipStore, SnowflakeUtils, UserAffinitiesStore, UserStore } from "@webpack/common";
+
+const FriendsSections: { IMPLICIT?: string; } = findLazy(m => m.PENDING === "PENDING" && m.ADD_FRIEND);
+let originalFriendsSectionImplicit: string | undefined;
 
 const settings = definePluginSettings(
     {
@@ -206,10 +210,13 @@ export default definePlugin({
     },
 
     start() {
-        Constants.FriendsSections.IMPLICIT = "IMPLICIT";
+        originalFriendsSectionImplicit = FriendsSections.IMPLICIT;
+        FriendsSections.IMPLICIT = "IMPLICIT";
     },
 
     stop() {
         (this as any)._cleanupPendingChunkSub?.();
+        if (originalFriendsSectionImplicit === undefined) delete FriendsSections.IMPLICIT;
+        else FriendsSections.IMPLICIT = originalFriendsSectionImplicit;
     }
 });

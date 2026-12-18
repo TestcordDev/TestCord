@@ -11,6 +11,7 @@ import { ChannelToolbarButton } from "@api/HeaderBar";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { TestcordDevs } from "@utils/constants";
 import { openModal } from "@utils/modal";
+import { runAfterFirstRender } from "@utils/startup";
 import definePlugin from "@utils/types";
 import { Channel, RenderModalProps } from "@vencord/discord-types";
 import { ChannelStore, Modal, showToast, TabBar, Toasts, useState } from "@webpack/common";
@@ -33,6 +34,7 @@ const BUTTON_LOCATION: ["buttonLocation"] = ["buttonLocation"];
 /** Group DM system messages, MessageType.RECIPIENT_ADD and RECIPIENT_REMOVE. */
 const RECIPIENT_ADD = 1;
 const RECIPIENT_REMOVE = 2;
+let cancelDeferredLoad: (() => void) | null = null;
 
 interface SystemMessagePayload {
     message?: {
@@ -157,11 +159,17 @@ export default definePlugin({
     tags: ["Friends", "Utility"],
     settings,
 
-    async start() {
-        await GctrapStore.getState().load();
+    start() {
+        cancelDeferredLoad?.();
+        cancelDeferredLoad = runAfterFirstRender(() => {
+            cancelDeferredLoad = null;
+            void GctrapStore.getState().load();
+        }, { delayMs: 50 });
     },
 
     stop() {
+        cancelDeferredLoad?.();
+        cancelDeferredLoad = null;
         forgetAll();
     },
 
