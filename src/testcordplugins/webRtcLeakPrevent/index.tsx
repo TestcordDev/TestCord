@@ -111,16 +111,23 @@ export default definePlugin({
             return;
         }
 
-        originalConnections = connections;
+        const unpatched = connections.filter(({ ctor }) => !(ctor as any).__testcordWebRtcRelayPatched);
+        if (unpatched.length === 0) {
+            if (settings.store.enableLogs) logger.info("RTCPeerConnection already relay-patched by another plugin — skipping duplicate wrap");
+            return;
+        }
+
+        originalConnections = unpatched;
         const { icePolicy } = settings.store;
 
         if (settings.store.enableLogs) {
-            logger.info(`Patching ${connections.length} RTCPeerConnection API(s)`);
+            logger.info(`Patching ${unpatched.length} RTCPeerConnection API(s)`);
             logger.info(`Forcing ICE policy to: ${icePolicy}`);
         }
 
-        for (const { name, ctor } of connections) {
+        for (const { name, ctor } of unpatched) {
             const PatchedConnection = createPatchedConnection(ctor, icePolicy);
+            (PatchedConnection as any).__testcordWebRtcRelayPatched = true;
 
             if (name === "webkitRTCPeerConnection") {
                 (window as Window & RTCPeerConnectionWithWebKit).webkitRTCPeerConnection = PatchedConnection;

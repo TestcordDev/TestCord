@@ -57,7 +57,6 @@ export const settings = definePluginSettings({
         default: [
             "https://*/api/v*/science",
             "https://*/api/v*/applications/detectable",
-            "https://*/api/v*/auth/location-metadata",
             "https://*/api/v*/premium-marketing",
             "https://*/api/v*/scheduled-maintenances/upcoming.json",
             "https://*/error-reporting-proxy/*",
@@ -85,8 +84,8 @@ export const settings = definePluginSettings({
         description: "Strip Content-Security-Policy on the main frame so external themes / fonts load.",
     },
     spoofChrome: {
-        type: OptionType.BOOLEAN, default: true, restartNeeded: true,
-        description: "Emulate Chrome (User-Agent + Client Hints) so Discord doesn't fingerprint Electron.",
+        type: OptionType.BOOLEAN, default: IS_VESKTOP || IS_EQUIBOP, restartNeeded: true,
+        description: "Emulate Chrome (User-Agent + Client Hints) on web wrappers (Vesktop/Equibop). Bypassed on official Discord Desktop to avoid X-Super-Properties session revocation.",
     },
     spoofWindows: {
         type: OptionType.BOOLEAN, default: false, restartNeeded: true,
@@ -155,10 +154,10 @@ let originalRTC: { name: string; ctor: typeof RTCPeerConnection; }[] = [];
 
 function patchWebRtc() {
     const conns: { name: string; ctor: typeof RTCPeerConnection; }[] = [];
-    if (typeof RTCPeerConnection !== "undefined")
+    if (typeof RTCPeerConnection !== "undefined" && !(RTCPeerConnection as any).__testcordWebRtcRelayPatched)
         conns.push({ name: "RTCPeerConnection", ctor: RTCPeerConnection });
     const win = window as Window & RTCPeerConnectionWithWebKit;
-    if (typeof win.webkitRTCPeerConnection !== "undefined")
+    if (typeof win.webkitRTCPeerConnection !== "undefined" && !(win.webkitRTCPeerConnection as any).__testcordWebRtcRelayPatched)
         conns.push({ name: "webkitRTCPeerConnection", ctor: win.webkitRTCPeerConnection! });
     if (!conns.length) return;
     originalRTC = conns;
@@ -172,6 +171,7 @@ function patchWebRtc() {
                 super.setConfiguration({ ...config, iceTransportPolicy: "relay" });
             }
         } as typeof RTCPeerConnection;
+        (Patched as any).__testcordWebRtcRelayPatched = true;
 
         if (name === "webkitRTCPeerConnection") win.webkitRTCPeerConnection = Patched;
         else window.RTCPeerConnection = Patched;

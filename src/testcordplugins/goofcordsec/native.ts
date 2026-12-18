@@ -32,7 +32,6 @@ type PluginStore = {
 const DEFAULT_BLOCKLIST = [
     "https://*/api/v*/science",
     "https://*/api/v*/applications/detectable",
-    "https://*/api/v*/auth/location-metadata",
     "https://*/api/v*/premium-marketing",
     "https://*/api/v*/scheduled-maintenances/upcoming.json",
     "https://*/error-reporting-proxy/*",
@@ -43,6 +42,25 @@ const DEFAULT_BLOCKLIST = [
 ];
 const DEFAULT_BLOCKED_STRINGS = ["sentry", "google", "tracking", "stats", "\\.spotify", "pagead", "analytics", "doubleclick"];
 const DEFAULT_ALLOWED_STRINGS = ["testcord.dev", "videoplayback", "discord-attachments", "googleapis", "search", "api.spotify", "discord.com/assets/sentry.", "sentry-ipc"];
+
+const FIRST_PARTY_OR_CAPTCHA_SUFFIXES = [
+    "discord.com",
+    "discordapp.com",
+    "discordapp.net",
+    "discord.gg",
+    "discord.media",
+    "hcaptcha.com",
+    "challenges.cloudflare.com",
+];
+
+function isFirstPartyDiscordOrCaptchaUrl(url: string): boolean {
+    try {
+        const host = new URL(url).hostname.toLowerCase();
+        return FIRST_PARTY_OR_CAPTCHA_SUFFIXES.some(suffix => host === suffix || host.endsWith("." + suffix));
+    } catch {
+        return false;
+    }
+}
 
 const log = (...args: unknown[]) => console.log("[GoofcordSecurity]", ...args);
 
@@ -104,14 +122,16 @@ function initFirewall() {
     const blockRegex = blockedStrings.length ? new RegExp(blockedStrings.join("|"), "i") : null;
     session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["<all_urls>"] }, (details, callback) => {
         const isBadgeScience = trafficGuard.shouldAllowBadgeScienceRequest({ url: details.url });
+        const isFirstParty = isFirstPartyDiscordOrCaptchaUrl(details.url);
         const headers: Record<string, string> = { ...details.requestHeaders };
 
-        // Anti-tracking headers (preserve Referer on bypassed Badge Spoofer science requests)
-        if (!isBadgeScience && store.stripReferer !== false && !/\.hcaptcha\.com/i.test(details.url)) {
+        // Anti-tracking headers: apply only to third-party requests so first-party
+        // Discord Desktop auth/API and captcha verification keep expected headers.
+        if (!isBadgeScience && !isFirstParty && store.stripReferer !== false) {
             delete headers.Referer;
             delete headers.referer;
         }
-        if (store.sendDnt !== false) {
+        if (!isFirstParty && store.sendDnt !== false) {
             headers.DNT = "1";
         }
 
@@ -227,6 +247,10 @@ function getProfile(): Profile {
 let cachedProfile: Profile | null = null;
 async function spoofChrome(win: BrowserWindow) {
     if (!getStore().spoofChrome) return;
+    if (!IS_VESKTOP && !IS_EQUIBOP) {
+        log("Skipping Chrome UA spoofing on official Discord Desktop to avoid X-Super-Properties mismatch");
+        return;
+    }
     cachedProfile ??= getProfile();
     const profile = cachedProfile;
 
@@ -266,7 +290,6 @@ const REQUEST_INTERCEPTOR_SCRIPT = `
     const blockedPatterns = [
         /\\/api\\/v\\d\\/science/,
         /\\/api\\/v\\d\\/applications\\/detectable/,
-        /\\/api\\/v\\d\\/auth\\/location-metadata/,
         /\\/api\\/v\\d\\/premium-marketing/,
         /sentry/,
         /\\/bad-domains/,
