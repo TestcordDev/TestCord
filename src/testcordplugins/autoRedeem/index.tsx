@@ -20,7 +20,7 @@ import { Button, ChannelStore, FluxDispatcher, GuildStore, IconUtils, MessageAct
 
 import { buildCaptchaHeaders, extractRestError, parseCaptchaChallenge } from "./captcha";
 import { AutoRedeemLegalWarning } from "./captchaWarning";
-import { DEFAULT_CHANNEL_WARMUP_CONCURRENCY, warmupChannels } from "./channelWarmup";
+import { warmupChannels } from "./channelWarmup";
 import { isExternalClaimed, onExternalClaimRelease } from "./claimFence";
 import { createMessageCodeState, GIFT_FAST_CHECK, type GiftCodeMessage, MIN_GIFT_URL_LENGTH } from "./giftCodes";
 import {
@@ -1388,11 +1388,15 @@ function waitForMessages(channelId: string) {
 
 const WARMUP_CHANNEL_BUDGET = 50;
 const WARMUP_STALE_MS = 5 * 60_000;
+const WARMUP_CONCURRENCY = 1;
+const WARMUP_REQUEST_DELAY_MS = 600;
+const WARMUP_BATCH_DELAY_MS = 2_000;
 let warmupRunning = false;
 let warmupPending = false;
 let warmupRunId = 0;
 let activeWarmupRun = 0;
 let warmupBlockedUntil = 0;
+let warmupFailureStreak = 0;
 let warmupRetryTimer: ReturnType<typeof setTimeout> | undefined;
 let warmupBatchTimer: ReturnType<typeof setTimeout> | undefined;
 let cancelDeferredWarmup: (() => void) | undefined;
@@ -1432,7 +1436,7 @@ function scheduleNextWarmup() {
     warmupBatchTimer = setTimeout(() => {
         warmupBatchTimer = undefined;
         if (started && jobGeneration === generation) requestWarmup();
-    }, 500);
+    }, WARMUP_BATCH_DELAY_MS);
 }
 
 function requestWarmup() {
@@ -1520,7 +1524,16 @@ async function warmChannels(jobGeneration = generation) {
                 const cacheIsFresh = lastWarmed !== undefined && Date.now() - lastWarmed < WARMUP_STALE_MS;
                 if (cached?.loadingMore && (cached._array?.length ?? 0) > 0) return latestMessages(cached._array ?? [], request.limit);
                 if (cached?.hasFetched && cacheIsFresh) return latestMessages(cached._array ?? [], request.limit);
-                await MessageActions.fetchMessages({ channelId: request.channelId, limit: request.limit });
+                const fetchedOk = await MessageActions.fetchMessages({ channelId: request.channelId, limit: request.limit });
+                if (fetchedOk === false) {
+                    // Discord's MessageActions.fetchMessages catches HTTP errors (including 429)
+                    // internally and resolves false rather than rejecting. Back off immediately.
+                    warmupFailureStreak++;
+                    const backoffMs = Math.min(60_000, 5_000 * 2 ** Math.min(warmupFailureStreak - 1, 4));
+                    pauseWarmup(Date.now() + backoffMs);
+                    throw new Error(`MessageActions.fetchMessages failed for channel ${request.channelId}`);
+                }
+                warmupFailureStreak = 0;
                 if (started && jobGeneration === generation) lastWarmedAt.set(request.channelId, Date.now());
                 return latestMessages(MessageStore.getMessages(request.channelId)?._array ?? [], request.limit);
             },
@@ -1533,8 +1546,9 @@ async function warmChannels(jobGeneration = generation) {
                 if (status === 429 || body?.retry_after != null) pauseWarmup(getRetryAt(error));
             },
             isCurrent: () => started && jobGeneration === generation && settings.store.instantMode && !isPaused() && warmupBlockedUntil <= Date.now(),
-            concurrency: DEFAULT_CHANNEL_WARMUP_CONCURRENCY,
+            concurrency: WARMUP_CONCURRENCY,
             maxChannels: WARMUP_CHANNEL_BUDGET,
+            delayMs: WARMUP_REQUEST_DELAY_MS,
             processFetched: true,
         });
         attempted = result.attempted;
@@ -1711,6 +1725,7 @@ export default definePlugin({
         pauseToastShown = false;
         queueFullWarningShown = false;
         warmupPending = false;
+        warmupFailureStreak = 0;
         if (pumpTimer !== undefined) clearTimeout(pumpTimer);
         if (resumeTimer !== undefined) clearTimeout(resumeTimer);
         pumpTimer = undefined;
@@ -1755,6 +1770,7 @@ export default definePlugin({
         captchaSolvePromise = null;
         captchaShield.reset();
         warmupPending = false;
+        warmupFailureStreak = 0;
         lastWarmedAt.clear();
         warmupCursor = 0;
         warmupRunId++;

@@ -50,6 +50,7 @@ export interface ChannelWarmupOptions<TChannel extends ChannelWarmupChannel, TMe
     concurrency?: number;
     maxChannels?: number;
     processFetched?: boolean;
+    delayMs?: number;
 }
 
 interface ChannelCandidate<TChannel extends ChannelWarmupChannel> {
@@ -235,6 +236,10 @@ export async function warmupChannels<TChannel extends ChannelWarmupChannel, TMes
         }
     };
 
+    const delayMs = options.delayMs !== undefined && Number.isFinite(options.delayMs) && options.delayMs > 0
+        ? Math.floor(options.delayMs)
+        : 0;
+
     const worker = async (): Promise<void> => {
         while (true) {
             if (!isStillCurrent() || nextIndex >= candidates.length) return;
@@ -242,6 +247,9 @@ export async function warmupChannels<TChannel extends ChannelWarmupChannel, TMes
             nextIndex++;
             if (candidate === undefined) return;
             await processCandidate(candidate);
+            if (delayMs > 0 && candidate.status === "processed" && nextIndex < candidates.length && isStillCurrent()) {
+                await new Promise<void>(resolve => setTimeout(resolve, delayMs));
+            }
         }
     };
 

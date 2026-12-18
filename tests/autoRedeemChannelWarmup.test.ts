@@ -298,3 +298,31 @@ test("continues after fetch and callback failures", async () => {
         { channelId: "works", status: "processed" },
     ]);
 });
+
+test("applies delayMs pacing between processed channels when configured", async () => {
+    const timestamps: number[] = [];
+    const result = await warmupChannels<TestChannel, TestMessage>({
+        enumerateChannels: () => [
+            { id: "first", priority: 0 },
+            { id: "second", priority: 0 },
+            { id: "third", priority: 0 },
+        ],
+        getCurrentChannelId: () => null,
+        canReadChannel: () => true,
+        isChannelFetched: () => false,
+        isChannelLoading: () => false,
+        getPriority: channel => channel.priority,
+        fetchMessages: async request => {
+            timestamps.push(Date.now());
+            return [{ id: request.channelId }];
+        },
+        onMessages: () => undefined,
+        isCurrent: () => true,
+        concurrency: 1,
+        delayMs: 25,
+    });
+
+    assert.equal(result.processed, 3);
+    assert.equal(timestamps.length, 3);
+    assert.ok(timestamps[2] - timestamps[0] >= 40, `expected >= 40ms across 2 delays, got ${timestamps[2] - timestamps[0]}ms`);
+});
