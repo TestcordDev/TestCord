@@ -256,16 +256,26 @@ export async function preview(_: IpcMainInvokeEvent, raw: unknown) {
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     const close = () => !win.isDestroyed() && win.close();
+    win.once("closed", () => {
+        if (previewWindow === win) previewWindow = undefined;
+    });
     win.on("blur", close);
-    await win.loadURL("data:text/html;charset=utf-8,<!DOCTYPE html><html><head><meta charset=utf-8><title>Boot Sequence</title></head><body></body></html>");
-    await win.webContents.insertCSS(splashCss(config));
-    await win.webContents.executeJavaScript(splashScript(Date.now()));
-    await win.webContents.executeJavaScript("document.addEventListener(\"click\", () => window.close())");
+    try {
+        await win.loadURL("data:text/html;charset=utf-8,<!DOCTYPE html><html><head><meta charset=utf-8><title>Boot Sequence</title></head><body></body></html>");
+        if (win.isDestroyed()) return false;
+        await win.webContents.insertCSS(splashCss(config));
+        await win.webContents.executeJavaScript(splashScript(Date.now()));
+        await win.webContents.executeJavaScript("document.addEventListener(\"click\", () => window.close())");
 
-    let state = reduce(initialState(discordVersion()), hello);
-    for (const p of hello.plugins) state = reduce(state, { t: "plugin", id: p.id, ok: true });
-    await win.webContents.executeJavaScript(`window.__testcordBoot.render(${JSON.stringify(view(state, strings, config))})`);
-    win.show();
-    setTimeout(close, 2500);
-    return true;
+        let state = reduce(initialState(discordVersion()), hello);
+        for (const p of hello.plugins) state = reduce(state, { t: "plugin", id: p.id, ok: true });
+        await win.webContents.executeJavaScript(`window.__testcordBoot.render(${JSON.stringify(view(state, strings, config))})`);
+        if (win.isDestroyed()) return false;
+        win.show();
+        setTimeout(close, 2500);
+        return true;
+    } catch (err) {
+        close();
+        throw err;
+    }
 }

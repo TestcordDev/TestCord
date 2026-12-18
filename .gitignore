@@ -90,5 +90,6 @@ tests/*
 !tests/reactionTrackerNotifications.test.ts
 !tests/messageTags.test.ts
 !tests/themeMarketplace.test.ts
+!tests/bootSequence.test.ts
 
 .env

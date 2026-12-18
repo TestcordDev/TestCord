@@ -393,13 +393,13 @@ html.evi-bs.evi-bs-manual #evi-bs { display: none; }
 
 /**
  * The script run in the splash page (its main world, a file: page): builds the log once and exposes
- * window.__eviBoot.render(view). Idempotent. Plain ES2019 in a string, it isn't bundled.
+ * window.__testcordBoot.render(view). Idempotent. Plain ES2019 in a string, it isn't bundled.
  *
  * @param startedAt Discord's process start, as Date.now() milliseconds: the header counts from it
  */
 export function splashScript(startedAt: number): string {
     return `(() => {
-    if (window.__eviBoot) return true;
+    if (window.__testcordBoot) return true;
     const SVG = {
         done: '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 5.4 4 7.8 8.6 2.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg>',
         current: '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3.4 1.8 6.6 5 3.4 8.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></svg>',
@@ -486,7 +486,7 @@ export function splashScript(startedAt: number): string {
         });
         count.textContent = view.count;
     };
-    window.__eviBoot = {
+    window.__testcordBoot = {
         render,
         manual: on => document.documentElement.classList.toggle("evi-bs-manual", !!on),
     };
