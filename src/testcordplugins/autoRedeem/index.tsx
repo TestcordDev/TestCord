@@ -670,9 +670,9 @@ function pauseForCaptcha(reason: string, retryLater: boolean) {
     }
     if (!retryLater || captchaRetryTimer !== undefined) return;
 
-    // The escalation ladder is for a long backlog with no keys. A code that just appeared
-    // in chat has to be retried within a couple of seconds or somebody else takes it, so the
-    // fresh queue caps at FRESH_CAPTCHA_RETRY_MS instead of the 5s/15s/60s/300s ramp.
+    // Failed CAPTCHA codes are marked terminal via failItem so we don't hammer Discord's
+    // endpoint; this timer only unpauses the queue for *subsequent* codes after a cooldown.
+    // Keep the cooldown short while a fresh code is waiting in the queue.
     const delay = queue.some(item => item.immediate)
         ? Math.min(FRESH_CAPTCHA_RETRY_MS, CAPTCHA_RETRY_DELAYS[captchaRetryAttempt] ?? Infinity)
         : CAPTCHA_RETRY_DELAYS[Math.min(captchaRetryAttempt, CAPTCHA_RETRY_DELAYS.length - 1)];
@@ -857,6 +857,8 @@ async function completeRedeem(item: QueueItem, body: unknown, jobGeneration: num
     const giftType = classifyGift(body);
     const latencyMs = getItemLatencyMs(item);
     captchaShield.recordSuccess();
+    clearCaptchaRetry();
+    captchaRetryAttempt = 0;
     finishItem(item);
     const fast = settings.store.speedMode || settings.store.instantMode;
     try {
@@ -1134,7 +1136,14 @@ async function handleRedeem(item: QueueItem, jobGeneration: number) {
         if (!isCurrentJob(item, jobGeneration)) return;
         if (pre.captcha) {
             captchaShield.recordCaptcha();
-            if (!getCaptchaApiKey() || getCaptchaProvider() === "nocaptchaai") {
+            const provider = getCaptchaProvider();
+            if (provider === "nocaptchaai") {
+                const reason = "NoCaptchaAI does not support hCaptcha token tasks. Switch to NoneCap or VoidSolver.";
+                pauseForCaptcha(reason, true);
+                await failItem(item, reason, jobGeneration);
+                return;
+            }
+            if (!getCaptchaApiKey()) {
                 const reason = "captcha required (no solver API key configured)";
                 pauseForCaptcha(reason, true);
                 await failItem(item, reason, jobGeneration);
