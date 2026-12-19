@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { i18n } from "@webpack/common";
+
 import { getPanelLayoutPlainSettings } from "./registry";
 
 export interface BtnItem {
@@ -46,14 +48,80 @@ export const S = {
 export const TOGGLE_LABELS: Record<string, string[]> = {
     "Mute": ["Mute", "Unmute"],
     "Deafen": ["Deafen", "Undeafen"],
-    "Camera": ["Turn On Camera", "Turn Off Camera"],
-    "Screen Share": ["Share Your Screen", "Stop Sharing", "Stop Screen Sharing"],
-    "Activity": ["Start an Activity", "End Activity", "Stop Activity"],
+    "Camera": ["Turn On Camera", "Turn Off Camera", "Turn off Camera", "Camera Unavailable"],
+    "Screen Share": ["Share Your Screen", "Stop Sharing", "Stop Screen Sharing", "Screen Sharing Unavailable", "You can't stream into this channel."],
+    "Activity": [
+        "Start an Activity",
+        "End Activity",
+        "Stop Activity",
+        "You do not have permissions to use Activities in this channel.",
+        "You cannot launch activities in age-restricted channels.",
+        "You cannot launch Activities in this channel.",
+    ],
     "Game Activity": ["Enable Game Activity", "Disable Game Activity", "Game Activity"],
     "Spotify Activity": ["Turn on Spotify activity", "Turn off Spotify activity"],
-    "Soundboard": ["Soundboard disabled when deafened", "Open Soundboard"],
+    "Soundboard": [
+        "Open Soundboard",
+        "Open Soundboard, new sounds available",
+        "Soundboard disabled when deafened",
+        "Soundboard disabled when server muted",
+        "Soundboard disabled when suppressed",
+    ],
     "Toggle Plugin Panel": ["Show Plugin Panel", "Hide Plugin Panel"],
 };
+
+// Discord i18n message hash keys for native panel and voice call controls so
+// non-English Discord locales map aria-labels back to canonical English keys.
+const INTL_LABEL_KEYS: ReadonlyArray<readonly [canonical: string, keys: readonly string[]]> = [
+    ["Mute", ["w4m945", "YqAjXy"]],
+    ["Deafen", ["wjcRFX", "2US872"]],
+    ["Input Options", ["fRzCbB"]],
+    ["Output Options", ["aA4Vce"]],
+    ["User Settings", ["cduTBL"]],
+    ["Camera", ["kgIe9a", "4xAQ5w", "8jSzSe"]],
+    ["Screen Share", ["fjBNo1", "GFr0GR", "uQn9B8"]],
+    ["Activity", ["qJvTKQ", "hHGrWz", "pKLV22", "j29zCr"]],
+    ["Soundboard", ["6EJvHt", "D923q4", "X1lQli", "Ox4/zU", "+YBKYI"]],
+];
+
+let localizedLabelLocale = "";
+let localizedLabelMap: Map<string, string> | null = null;
+
+function getLocalizedLabelMap(): Map<string, string> | null {
+    if (typeof i18n === "undefined") return null;
+    let intl: { currentLocale?: unknown; string?: (msg: unknown) => unknown; } | undefined;
+    let messages: Record<string, unknown> | undefined;
+    try {
+        intl = i18n?.intl;
+        messages = i18n?.t;
+    } catch {
+        return null;
+    }
+    if (!intl || typeof intl.string !== "function" || !messages) return null;
+
+    const locale = typeof intl.currentLocale === "string" ? intl.currentLocale : "";
+    if (localizedLabelMap && localizedLabelLocale === locale) return localizedLabelMap;
+
+    const map = new Map<string, string>();
+    for (const [canonical, keys] of INTL_LABEL_KEYS) {
+        for (const key of keys) {
+            try {
+                const msg = messages[key];
+                if (!msg) continue;
+                const localized = intl.string(msg);
+                if (typeof localized === "string" && localized.length > 0) {
+                    map.set(localized, canonical);
+                }
+            } catch {
+                // Ignore missing or formatted-only intl keys across Discord updates
+            }
+        }
+    }
+    if (map.size === 0) return null;
+    localizedLabelLocale = locale;
+    localizedLabelMap = map;
+    return map;
+}
 
 // Both of these used to be rebuilt inside `getCanonicalLabel`, which the 1Hz panel poll
 // calls once per button per tick. `Object.entries(TOGGLE_LABELS)` allocated an 8-tuple
@@ -61,11 +129,14 @@ export const TOGGLE_LABELS: Record<string, string[]> = {
 const TOGGLE_LABEL_ENTRIES = Object.entries(TOGGLE_LABELS);
 const PREFIXES = [
     "Enable ", "Disable ",
-    "Turn On ", "Turn Off ",
+    "Turn On ", "Turn Off ", "Turn on ", "Turn off ",
     "Start ", "Stop ", "End "
 ];
 
 export function getCanonicalLabel(label: string): string {
+    const localized = getLocalizedLabelMap()?.get(label);
+    if (localized) return localized;
+
     for (const [canonical, aliases] of TOGGLE_LABEL_ENTRIES) {
         if (aliases.includes(label)) return canonical;
     }

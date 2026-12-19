@@ -212,3 +212,83 @@ test("hiding PanelLayout buttons overrides container sizing and drawer rules eve
         await rm(profile, { recursive: true, force: true });
     }
 });
+
+test("getCanonicalLabel resolves localized Discord i18n labels and refreshes when locale changes", () => {
+    const detectionCode = transformSync(
+        detectionChunk + "\n({ getCanonicalLabel });",
+        { loader: "ts" }
+    ).code;
+
+    const jaStrings: Record<string, string> = {
+        w4m945: "ミュート",
+        YqAjXy: "ミュート解除",
+        wjcRFX: "スピーカーミュート",
+        "2US872": "スピーカーミュート解除",
+        fRzCbB: "入力オプション",
+        aA4Vce: "出力オプション",
+        cduTBL: "ユーザー設定",
+        kgIe9a: "カメラをオンにする",
+        "4xAQ5w": "カメラをオフにする",
+        "8jSzSe": "カメラ利用不可",
+        fjBNo1: "画面を共有する",
+        GFr0GR: "画面共有は利用できません",
+        uQn9B8: "このチャンネルでは配信できません。",
+        qJvTKQ: "アクティビティを開始する",
+        "6EJvHt": "サウンドボードを開く",
+        X1lQli: "スピーカーミュート中はサウンドボードが無効になります",
+    };
+
+    const deStrings: Record<string, string> = {
+        cduTBL: "Benutzereinstellungen",
+        kgIe9a: "Kamera einschalten",
+    };
+
+    let currentLocale = "ja";
+    let activeStrings = jaStrings;
+
+    const { getCanonicalLabel } = runInNewContext(detectionCode, {
+        i18n: {
+            intl: {
+                get currentLocale() { return currentLocale; },
+                string(msg: { key: string; }) { return activeStrings[msg.key] ?? ""; },
+            },
+            t: new Proxy({}, { get: (_, prop: string) => ({ key: prop }) }),
+        },
+    }) as { getCanonicalLabel: (label: string) => string; };
+
+    assert.equal(getCanonicalLabel("カメラをオンにする"), "Camera");
+    assert.equal(getCanonicalLabel("カメラをオフにする"), "Camera");
+    assert.equal(getCanonicalLabel("画面を共有する"), "Screen Share");
+    assert.equal(getCanonicalLabel("アクティビティを開始する"), "Activity");
+    assert.equal(getCanonicalLabel("サウンドボードを開く"), "Soundboard");
+    assert.equal(getCanonicalLabel("ユーザー設定"), "User Settings");
+    assert.equal(getCanonicalLabel("ミュート"), "Mute");
+    assert.equal(getCanonicalLabel("スピーカーミュート"), "Deafen");
+    assert.equal(getCanonicalLabel("入力オプション"), "Input Options");
+    assert.equal(getCanonicalLabel("出力オプション"), "Output Options");
+    assert.equal(getCanonicalLabel("Turn off Camera"), "Camera");
+
+    currentLocale = "de";
+    activeStrings = deStrings;
+    assert.equal(getCanonicalLabel("Benutzereinstellungen"), "User Settings");
+    assert.equal(getCanonicalLabel("Kamera einschalten"), "Camera");
+});
+
+test("PanelLayout call button styling matches both direct and wrapper-nested call bar buttons", () => {
+    const { base } = buildStyles("split_grid4", {}, {
+        buttonStyle: "outlined",
+        callButtonStylingCamera: true,
+        callButtonStylingScreenShare: true,
+        callButtonStylingActivity: true,
+        callButtonStylingSoundboard: true,
+    });
+
+    for (const label of ["Camera", "Screen Share", "Activity", "Soundboard"]) {
+        assert.ok(base.includes(`[data-deracul-label="${label}"]`), `missing direct selector for ${label}`);
+        assert.ok(
+            base.includes(`[data-deracul-label="${label}"] [data-vc-pl-btn][type="button"]`),
+            `missing wrapped selector for ${label}`
+        );
+    }
+});
+
