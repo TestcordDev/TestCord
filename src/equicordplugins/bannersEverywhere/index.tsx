@@ -139,9 +139,17 @@ export default definePlugin({
         }
         const userProfile = UserProfileStore.getUserProfile(userId);
         if (userProfile?.banner) {
-            this.data[userId] = `https://cdn.discordapp.com/banners/${userId}/${userProfile.banner}.${userProfile.banner.startsWith("a_") ? "gif" : "png"}`;
+            const { banner } = userProfile;
+            this.data[userId] = banner.startsWith("https://") || banner.startsWith("data:image/")
+                ? banner
+                : `https://cdn.discordapp.com/banners/${userId}/${banner}.${banner.startsWith("a_") ? "gif" : "png"}`;
             DataStore.set(DATASTORE_KEY, this.data);
         }
-        return this.data[userId];
+        const cached = this.data[userId];
+        if (cached?.startsWith("https://cdn.discordapp.com/banners/") && cached.includes("/data:image/")) {
+            delete this.data[userId];
+            return undefined;
+        }
+        return cached;
     },
 });
