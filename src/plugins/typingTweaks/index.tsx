@@ -167,8 +167,8 @@ export default definePlugin({
             find: "this.handleDismissInviteEducation",
             predicate: () => settings.store.amITyping,
             replacement: {
-                match: /\i\.default\.getCurrentUser\(\)/,
-                replace: "\"\""
+                match: /(\.keys\(\)\.filter\()\i=>\i!==\i\?\.id(\))/,
+                replace: "$1()=>!0$2"
             }
         }
     ],
