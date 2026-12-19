@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { createMessageCodeState, parseGiftCodesFromContent } from "../src/testcordplugins/autoRedeem/giftCodes";
+import { createMessageCodeState, parseGiftCodesFromContent } from "../src/testcordplugins/autoRedeem/giftCodes.ts";
 
 const msg = (id: string, content?: string, giftCodes?: unknown) => ({ id, content, giftCodes });
 
