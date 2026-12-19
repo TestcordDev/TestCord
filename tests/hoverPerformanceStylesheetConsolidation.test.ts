@@ -391,3 +391,213 @@ test("PopoutWindowStore patch matches Discord's minified PopoutWindowStore imple
     assert.ok(patched.includes("$self._injectPopoutStyles(t,b);"));
 });
 
+test("stylesheet consolidation preserves CSS cascade order when an earlier boot link is skipped or loads late", async () => {
+    const start = hoverPerformanceSource.indexOf("let primaryMergedStyle:");
+    const end = hoverPerformanceSource.indexOf("function startStylesheetConsolidation", start);
+    assert.ok(start >= 0 && end > start, "consolidation block not found");
+
+    const rawSlice = hoverPerformanceSource
+        .slice(start, end)
+        .replace(/async function fetchLinksCssOrdered[\s\S]*?return ready;\n\}/, `
+async function fetchLinksCssOrdered(links) {
+    const ready = [];
+    for (const link of links) {
+        if (!link.isConnected || link.disabled || link.dataset.vcMerged === "1" || link.dataset.vcConsolidateSkip === "1") continue;
+        if (!link.sheet || link.hasAttribute("data-rspack-loading")) continue;
+        const css = __mockCss.get(link.href);
+        if (css != null) {
+            ready.push({ link, css });
+        } else {
+            link.dataset.vcConsolidateSkip = "1";
+        }
+    }
+    return ready;
+}
+`);
+
+    const compiled = esbuild.transformSync(
+        rawSlice + "\nmodule.exports = { consolidatePrimaryLinks, flushLazyLinks, pendingLinks, getPrimary: () => primaryMergedStyle, getLazy: () => lazyMergedStyle };",
+        { loader: "ts", format: "cjs", target: "es2022" }
+    ).code;
+
+    type FakeNode = {
+        tagName: string;
+        id: string;
+        rel?: string;
+        href?: string;
+        disabled?: boolean;
+        sheet?: object | null;
+        textContent: string;
+        dataset: Record<string, string>;
+        isConnected: boolean;
+        loading?: boolean;
+        hasAttribute: (name: string) => boolean;
+        getAttribute: (name: string) => string | null;
+        after: (node: FakeNode) => void;
+        remove: () => void;
+        compareDocumentPosition: (other: FakeNode) => number;
+    };
+
+    const headChildren: FakeNode[] = [];
+    const moveAfter = (anchor: FakeNode, node: FakeNode) => {
+        const cur = headChildren.indexOf(node);
+        if (cur !== -1) headChildren.splice(cur, 1);
+        const idx = headChildren.indexOf(anchor);
+        headChildren.splice(idx + 1, 0, node);
+        node.isConnected = true;
+    };
+    const makeNode = (tagName: string, extra: Partial<FakeNode> = {}): FakeNode => {
+        const node: FakeNode = {
+            tagName,
+            id: "",
+            textContent: "",
+            dataset: {},
+            isConnected: false,
+            disabled: false,
+            sheet: tagName === "LINK" ? {} : null,
+            hasAttribute(name: string) { return name === "data-rspack-loading" && Boolean(node.loading); },
+            getAttribute() { return null; },
+            after(next: FakeNode) { moveAfter(node, next); },
+            remove() {
+                const idx = headChildren.indexOf(node);
+                if (idx !== -1) headChildren.splice(idx, 1);
+                node.isConnected = false;
+            },
+            compareDocumentPosition(other: FakeNode) {
+                const a = headChildren.indexOf(node);
+                const b = headChildren.indexOf(other);
+                return b > a ? 4 : 2;
+            },
+            ...extra,
+        };
+        return node;
+    };
+
+    const head = {
+        querySelector(sel: string) {
+            if (sel === 'link[rel="stylesheet"]') return headChildren.find(n => n.tagName === "LINK" && n.rel === "stylesheet") ?? null;
+            return null;
+        },
+        querySelectorAll(sel: string) {
+            if (sel === 'link[rel="stylesheet"], style') {
+                return headChildren.filter(n => n.tagName === "STYLE" || (n.tagName === "LINK" && n.rel === "stylesheet"));
+            }
+            if (sel.startsWith('link[rel="stylesheet"]')) {
+                return headChildren.filter(n =>
+                    n.tagName === "LINK" &&
+                    n.rel === "stylesheet" &&
+                    (!sel.includes('data-vc-merged="1"') || n.dataset.vcMerged !== "1") &&
+                    (!sel.includes('data-vc-consolidate-skip="1"') || n.dataset.vcConsolidateSkip !== "1")
+                );
+            }
+            return [];
+        },
+        insertBefore(node: FakeNode, ref: FakeNode) {
+            const cur = headChildren.indexOf(node);
+            if (cur !== -1) headChildren.splice(cur, 1);
+            headChildren.splice(headChildren.indexOf(ref), 0, node);
+            node.isConnected = true;
+        },
+        prepend(node: FakeNode) {
+            headChildren.unshift(node);
+            node.isConnected = true;
+        },
+    };
+
+    const mockCss = new Map<string, string>([
+        ["https://discord.com/assets/193433.css", ".lookFilled.colorBrand{background:#5865f2}"],
+        ["https://discord.com/assets/200000.css", ".mid{display:flex}"],
+        ["https://discord.com/assets/217047.css", ".button_9U6LUN.buttonColor_9U6LUN{background:#2b2d31}"],
+        ["https://discord.com/assets/lazy1.css", ".lazy1{opacity:1}"],
+        ["https://discord.com/assets/lazy2.css", ".lazy2{opacity:0.5}"],
+    ]);
+
+    const chunk0 = makeNode("LINK", { rel: "stylesheet", href: "https://discord.com/assets/193433.css", isConnected: true, sheet: null, loading: true });
+    const chunk1 = makeNode("LINK", { rel: "stylesheet", href: "https://discord.com/assets/200000.css", isConnected: true });
+    const chunk2 = makeNode("LINK", { rel: "stylesheet", href: "https://discord.com/assets/217047.css", isConnected: true });
+    headChildren.push(chunk0, chunk1, chunk2);
+
+    const module = {
+        exports: {} as {
+            consolidatePrimaryLinks: (minLinks?: number) => Promise<void>;
+            flushLazyLinks: () => Promise<void>;
+            pendingLinks: Set<FakeNode>;
+            getPrimary: () => FakeNode | null;
+            getLazy: () => FakeNode | null;
+        },
+    };
+
+    vm.runInNewContext(compiled, {
+        module,
+        exports: module.exports,
+        __mockCss: mockCss,
+        Event,
+        MutationObserver: class { observe() {} disconnect() {} },
+        setTimeout,
+        clearTimeout,
+        location: { origin: "https://discord.com" },
+        Node: { DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4 },
+        document: {
+            head,
+            createElement: (tag: string) => makeNode(tag.toUpperCase()),
+        },
+    });
+
+    // Pass 1: chunk0 (193433.css) is still loading while chunk1 + chunk2 (217047.css) are ready.
+    await module.exports.consolidatePrimaryLinks(1);
+    const orderAfterPass1 = headChildren.map(n => n.id || n.href);
+    assert.deepEqual(orderAfterPass1, [
+        "https://discord.com/assets/193433.css",
+        "vc-merged-discord-css",
+        "vc-merged-discord-css-lazy",
+    ], "primary merged style must be placed AFTER still-loading chunk0 so 193433.css never overrides 217047.css");
+
+    // Later: chunk0 finishes loading, and two lazy chunks arrive out of DOM order in pendingLinks.
+    chunk0.sheet = {};
+    chunk0.loading = false;
+    const lazy1 = makeNode("LINK", { rel: "stylesheet", href: "https://discord.com/assets/lazy1.css", isConnected: true });
+    const lazy2 = makeNode("LINK", { rel: "stylesheet", href: "https://discord.com/assets/lazy2.css", isConnected: true });
+    headChildren.push(lazy1, lazy2);
+
+    // Enqueue out of DOM order (lazy2 -> chunk0 -> lazy1)
+    module.exports.pendingLinks.add(lazy2);
+    module.exports.pendingLinks.add(chunk0);
+    module.exports.pendingLinks.add(lazy1);
+    await module.exports.flushLazyLinks();
+
+    const primaryCss = module.exports.getPrimary()!.textContent;
+    const lazyCss = module.exports.getLazy()!.textContent;
+    assert.ok(
+        primaryCss.indexOf(".lookFilled.colorBrand") !== -1 &&
+        primaryCss.indexOf(".lookFilled.colorBrand") < primaryCss.indexOf(".button_9U6LUN.buttonColor_9U6LUN"),
+        "late-loading chunk0 must be prepended before 217047.css inside #vc-merged-discord-css"
+    );
+    assert.ok(
+        lazyCss.indexOf(".lazy1") !== -1 &&
+        lazyCss.indexOf(".lazy1") < lazyCss.indexOf(".lazy2"),
+        "lazy chunks must be merged in DOM order rather than load-event completion order"
+    );
+    assert.ok(!lazyCss.includes(".lookFilled.colorBrand"), "early boot chunk0 must never be appended to #vc-merged-discord-css-lazy");
+
+    // A skipped link between #vc-merged-discord-css-lazy and a later link must prevent cascade inversion.
+    const skippedLazy = makeNode("LINK", { rel: "stylesheet", href: "https://discord.com/assets/skipped.css", isConnected: true, dataset: { vcConsolidateSkip: "1" } });
+    const afterSkipped = makeNode("LINK", { rel: "stylesheet", href: "https://discord.com/assets/after-skipped.css", isConnected: true });
+    mockCss.set(afterSkipped.href!, ".afterSkipped{color:green}");
+    headChildren.push(skippedLazy, afterSkipped);
+
+    module.exports.pendingLinks.add(afterSkipped);
+    await module.exports.flushLazyLinks();
+
+    assert.deepEqual(
+        headChildren.map(n => n.id || n.href),
+        [
+            "vc-merged-discord-css",
+            "vc-merged-discord-css-lazy",
+            "https://discord.com/assets/skipped.css",
+            "https://discord.com/assets/after-skipped.css",
+        ],
+        "populated #vc-merged-discord-css-lazy must not jump past skipped.css or absorb links across it"
+    );
+});
+
+

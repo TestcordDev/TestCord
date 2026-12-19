@@ -512,20 +512,124 @@ function findLastDiscordStylesheetLink(head: HTMLHeadElement): HTMLLinkElement |
     const links = head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]');
     for (let i = links.length - 1; i >= 0; i--) {
         const link = links[i];
-        if (link.href && link.href.startsWith(origin)) return link;
+        if (!link.disabled && link.dataset.vcMerged !== "1" && link.href && link.href.startsWith(origin)) {
+            return link;
+        }
     }
     return null;
 }
 
-function ensureMergedContainers(): boolean {
+function compareNodesInDocumentOrder(a: Node, b: Node): number {
+    if (a === b) return 0;
+    if (typeof a.compareDocumentPosition === "function") {
+        const pos = a.compareDocumentPosition(b);
+        if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+        if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+    }
+    return 0;
+}
+
+function getDiscordStylesheetNodes(head: HTMLHeadElement): Element[] {
+    const { origin } = location;
+    const nodes = head.querySelectorAll('link[rel="stylesheet"], style');
+    const out: Element[] = [];
+    for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
+        if (node === primaryMergedStyle || node === lazyMergedStyle) {
+            out.push(node);
+        } else if (node.tagName === "LINK") {
+            const link = node as HTMLLinkElement;
+            if (!link.disabled && link.dataset.vcMerged !== "1" && link.href && link.href.startsWith(origin)) {
+                out.push(link);
+            }
+        }
+    }
+    return out;
+}
+
+function findLargestContiguousRun(
+    discordNodes: Element[],
+    readyMap: Map<HTMLLinkElement, string>
+): Array<{ link: HTMLLinkElement; css: string; }> {
+    let best: Array<{ link: HTMLLinkElement; css: string; }> = [];
+    let current: Array<{ link: HTMLLinkElement; css: string; }> = [];
+
+    for (let i = 0; i < discordNodes.length; i++) {
+        const node = discordNodes[i];
+        const css = node.tagName === "LINK" ? readyMap.get(node as HTMLLinkElement) : undefined;
+        if (css !== undefined) {
+            current.push({ link: node as HTMLLinkElement, css });
+        } else {
+            if (current.length > best.length) best = current;
+            current = [];
+        }
+    }
+    if (current.length > best.length) best = current;
+    return best;
+}
+
+function mergeContiguousIntoContainer(
+    head: HTMLHeadElement,
+    container: HTMLStyleElement | null,
+    readyMap: Map<HTMLLinkElement, string>
+): number {
+    if (!container || !container.isConnected || readyMap.size === 0) return 0;
+
+    const discordNodes = getDiscordStylesheetNodes(head);
+    const idx = discordNodes.indexOf(container);
+    if (idx === -1) return 0;
+
+    const before: Array<{ link: HTMLLinkElement; css: string; }> = [];
+    for (let i = idx - 1; i >= 0; i--) {
+        const node = discordNodes[i];
+        if (node.tagName !== "LINK") break;
+        const css = readyMap.get(node as HTMLLinkElement);
+        if (css === undefined) break;
+        before.push({ link: node as HTMLLinkElement, css });
+    }
+    before.reverse();
+
+    const after: Array<{ link: HTMLLinkElement; css: string; }> = [];
+    for (let i = idx + 1; i < discordNodes.length; i++) {
+        const node = discordNodes[i];
+        if (node.tagName !== "LINK") break;
+        const css = readyMap.get(node as HTMLLinkElement);
+        if (css === undefined) break;
+        after.push({ link: node as HTMLLinkElement, css });
+    }
+
+    if (before.length === 0 && after.length === 0) return 0;
+
+    const parts: string[] = [];
+    for (let i = 0; i < before.length; i++) parts.push(before[i].css);
+    if (container.textContent) parts.push(container.textContent);
+    for (let i = 0; i < after.length; i++) parts.push(after[i].css);
+
+    container.dataset.vcHasStripped = "1";
+    container.textContent = parts.join("\n");
+
+    for (let i = 0; i < before.length; i++) {
+        readyMap.delete(before[i].link);
+        detachMergedLink(before[i].link);
+    }
+    for (let i = 0; i < after.length; i++) {
+        readyMap.delete(after[i].link);
+        detachMergedLink(after[i].link);
+    }
+    return before.length + after.length;
+}
+
+function ensureMergedContainers(primaryAnchor?: HTMLLinkElement | null): boolean {
     const { head } = document;
     if (!head) return false;
     if (!primaryMergedStyle || !primaryMergedStyle.isConnected) {
         primaryMergedStyle = document.createElement("style");
         primaryMergedStyle.id = "vc-merged-discord-css";
         primaryMergedStyle.dataset.vcHasStripped = "1";
-        const firstLink = head.querySelector('link[rel="stylesheet"]');
-        if (firstLink) head.insertBefore(primaryMergedStyle, firstLink);
+        const anchor = primaryAnchor && primaryAnchor.isConnected
+            ? primaryAnchor
+            : head.querySelector('link[rel="stylesheet"]');
+        if (anchor) head.insertBefore(primaryMergedStyle, anchor);
         else head.prepend(primaryMergedStyle);
     }
     // Always place lazyMergedStyle AFTER any remaining/skipped Discord <link> elements so
@@ -539,11 +643,54 @@ function ensureMergedContainers(): boolean {
         lazyMergedStyle.dataset.vcHasStripped = "1";
         lazyAnchor.after(lazyMergedStyle);
     } else if (
+        !lazyMergedStyle.textContent &&
         lastDiscordLink &&
         typeof lazyMergedStyle.compareDocumentPosition === "function" &&
         (lazyMergedStyle.compareDocumentPosition(lastDiscordLink) & Node.DOCUMENT_POSITION_FOLLOWING)
     ) {
         lastDiscordLink.after(lazyMergedStyle);
+    }
+    return true;
+}
+
+function mergeReadyLinksPreservingOrder(
+    head: HTMLHeadElement,
+    ready: Array<{ link: HTMLLinkElement; css: string; }>,
+    preferLazy: boolean
+): boolean {
+    const readyMap = new Map<HTMLLinkElement, string>();
+    for (let i = 0; i < ready.length; i++) {
+        readyMap.set(ready[i].link, ready[i].css);
+    }
+
+    if (!primaryMergedStyle || !primaryMergedStyle.isConnected) {
+        const bestRun = findLargestContiguousRun(getDiscordStylesheetNodes(head), readyMap);
+        if (bestRun.length === 0 || !ensureMergedContainers(bestRun[0].link)) return false;
+
+        primaryMergedStyle!.dataset.vcHasStripped = "1";
+        primaryMergedStyle!.textContent = bestRun.map(r => r.css).join("\n");
+        for (let i = 0; i < bestRun.length; i++) {
+            readyMap.delete(bestRun[i].link);
+            detachMergedLink(bestRun[i].link);
+        }
+        if (readyMap.size > 0) {
+            mergeContiguousIntoContainer(head, lazyMergedStyle, readyMap);
+        }
+        return true;
+    }
+
+    if (!ensureMergedContainers()) return false;
+
+    if (preferLazy) {
+        mergeContiguousIntoContainer(head, lazyMergedStyle, readyMap);
+        if (readyMap.size > 0) {
+            mergeContiguousIntoContainer(head, primaryMergedStyle, readyMap);
+        }
+    } else {
+        mergeContiguousIntoContainer(head, primaryMergedStyle, readyMap);
+        if (readyMap.size > 0) {
+            mergeContiguousIntoContainer(head, lazyMergedStyle, readyMap);
+        }
     }
     return true;
 }
@@ -559,15 +706,9 @@ async function consolidatePrimaryLinks(minLinks = 30) {
     primarySweepInFlight = true;
     try {
         const ready = await fetchLinksCssOrdered(links, gen);
-        if (gen !== consolidationGen || ready.length === 0 || !ensureMergedContainers()) return;
+        if (gen !== consolidationGen || ready.length === 0) return;
 
-        const parts = ready.map(r => r.css);
-        const existing = primaryMergedStyle!.textContent;
-        primaryMergedStyle!.dataset.vcHasStripped = "1";
-        primaryMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
-        for (let i = 0; i < ready.length; i++) {
-            detachMergedLink(ready[i].link);
-        }
+        mergeReadyLinksPreservingOrder(head, ready, false);
         ensureHeadObserver();
     } finally {
         primarySweepInFlight = false;
@@ -594,22 +735,22 @@ async function flushLazyLinks() {
     lazyTimer = null;
     if (lazyFlushInFlight || pendingLinks.size === 0) return;
 
+    const { head } = document;
+    if (!head) return;
+
     const gen = consolidationGen;
     const batch = Array.from(pendingLinks);
     pendingLinks.clear();
+    if (batch.length > 1) {
+        batch.sort(compareNodesInDocumentOrder);
+    }
 
     lazyFlushInFlight = true;
     try {
         const ready = await fetchLinksCssOrdered(batch, gen);
-        if (gen !== consolidationGen || ready.length === 0 || !ensureMergedContainers()) return;
+        if (gen !== consolidationGen || ready.length === 0) return;
 
-        const parts = ready.map(r => r.css);
-        const existing = lazyMergedStyle!.textContent;
-        lazyMergedStyle!.dataset.vcHasStripped = "1";
-        lazyMergedStyle!.textContent = existing ? `${existing}\n${parts.join("\n")}` : parts.join("\n");
-        for (let i = 0; i < ready.length; i++) {
-            detachMergedLink(ready[i].link);
-        }
+        mergeReadyLinksPreservingOrder(head, ready, true);
     } finally {
         lazyFlushInFlight = false;
         if (gen === consolidationGen && pendingLinks.size > 0 && lazyTimer === null) {
