@@ -1809,7 +1809,7 @@ export default definePlugin({
                 },
                 {
                     // Include fractional message boundaries in the shared animation hover state.
-                    match: /("li",\{id:\i,)/,
+                    match: /("li",\{id:\i,)(?=className:)/,
                     replace: "$1...smynMessageHoverProps,",
                 },
                 {
