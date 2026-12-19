@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildCaptchaHeaders, extractRestError, parseCaptchaChallenge } from "../src/testcordplugins/autoRedeem/captcha.ts";
+import { buildCaptchaHeaders, extractRestError, formatCaptchaRejectionDetail, parseCaptchaChallenge } from "../src/testcordplugins/autoRedeem/captcha.ts";
 import {
     NONECAP_BASE_URL,
     sanitizeUserAgent,
@@ -293,3 +293,31 @@ test("testCaptchaSolverRequest checks account balance for NoneCap and VoidSolver
     assert.equal(voidRes.success, true);
     assert.match(voidRes.message ?? "", /\$12\.50/);
 });
+
+test("formatCaptchaRejectionDetail logs status, captcha_key, and field presence without leaking secrets", () => {
+    const secretSitekey = "secret-sitekey-value";
+    const secretRqdata = "secret-rqdata-value";
+    const secretRqtoken = "secret-rqtoken-value";
+    const secretSessionId = "secret-session-value";
+    const body = {
+        captcha_key: ["response-already-used-error", "invalid-input"],
+        captcha_sitekey: secretSitekey,
+        captcha_rqdata: secretRqdata,
+        captcha_rqtoken: secretRqtoken,
+        captcha_session_id: secretSessionId,
+    };
+    const challenge = parseCaptchaChallenge(body, 400);
+    assert.notEqual(challenge, null);
+    if (!challenge) return;
+
+    const detail = formatCaptchaRejectionDetail(body, 400, challenge);
+    assert.equal(
+        detail,
+        "HTTP 400; keys=response-already-used-error,invalid-input; sitekey=true rqdata=true rqtoken=true sessionId=true"
+    );
+    assert.equal(detail.includes(secretSitekey), false);
+    assert.equal(detail.includes(secretRqdata), false);
+    assert.equal(detail.includes(secretRqtoken), false);
+    assert.equal(detail.includes(secretSessionId), false);
+});
+

@@ -18,7 +18,7 @@ import { Message } from "@vencord/discord-types";
 import { findStoreLazy } from "@webpack";
 import { Button, ChannelStore, FluxDispatcher, GuildStore, IconUtils, MessageActions, MessageStore, NavigationRouter, PermissionsBits, PermissionStore, React, RestAPI, SelectedChannelStore, showToast, Toasts, UserStore } from "@webpack/common";
 
-import { buildCaptchaHeaders, extractRestError, parseCaptchaChallenge } from "./captcha";
+import { buildCaptchaHeaders, extractRestError, formatCaptchaRejectionDetail, parseCaptchaChallenge } from "./captcha";
 import { AutoRedeemLegalWarning } from "./captchaWarning";
 import { warmupChannels } from "./channelWarmup";
 import { isExternalClaimed, onExternalClaimRelease } from "./claimFence";
@@ -1059,11 +1059,12 @@ async function handleRedeemError(item: QueueItem, error: unknown, jobGeneration:
 
     if (challenge) {
         const providerLabel = getCaptchaProviderLabel(getCaptchaProvider());
+        const detail = captchaAttempted ? formatCaptchaRejectionDetail(body, status, challenge) : "";
         const reason = captchaAttempted
-            ? `Discord rejected ${providerLabel}'s CAPTCHA token`
+            ? `Discord rejected ${providerLabel}'s CAPTCHA token (${detail})`
             : "captcha required";
         if (captchaAttempted) {
-            logger.warn(`${providerLabel} CAPTCHA token was rejected by Discord; retry was challenged again.`);
+            logger.warn(`${providerLabel} CAPTCHA token was rejected by Discord; retry was challenged again (${detail}).`);
         }
         pauseForCaptcha(reason, true);
         item.submitted = false;

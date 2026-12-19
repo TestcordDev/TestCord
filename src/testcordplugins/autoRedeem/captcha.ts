@@ -88,3 +88,25 @@ export function buildCaptchaHeaders(token: string, challenge: CaptchaChallenge):
     if (challenge.rqtoken) headers["X-Captcha-Rqtoken"] = challenge.rqtoken;
     return headers;
 }
+
+export function formatCaptchaRejectionDetail(body: unknown, status: number, challenge: CaptchaChallenge): string {
+    const parts: string[] = [];
+    if (status > 0) parts.push(`HTTP ${status}`);
+
+    if (isRecord(body) && Array.isArray(body.captcha_key)) {
+        const keys = body.captcha_key
+            .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+            .map(entry => entry.replace(/[\r\n]+/g, " ").trim().slice(0, 80));
+        if (keys.length > 0) parts.push(`keys=${keys.join(",")}`);
+    }
+
+    const fields = [
+        `sitekey=${Boolean(challenge.sitekey)}`,
+        `rqdata=${Boolean(challenge.rqdata)}`,
+        `rqtoken=${Boolean(challenge.rqtoken)}`,
+        `sessionId=${Boolean(challenge.sessionId)}`,
+    ];
+    parts.push(fields.join(" "));
+    return parts.join("; ");
+}
+
