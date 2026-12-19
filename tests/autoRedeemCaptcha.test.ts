@@ -320,4 +320,3 @@ test("formatCaptchaRejectionDetail logs status, captcha_key, and field presence 
     assert.equal(detail.includes(secretRqtoken), false);
     assert.equal(detail.includes(secretSessionId), false);
 });
-

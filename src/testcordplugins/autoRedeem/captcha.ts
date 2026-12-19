@@ -109,4 +109,3 @@ export function formatCaptchaRejectionDetail(body: unknown, status: number, chal
     parts.push(fields.join(" "));
     return parts.join("; ");
 }
-
