@@ -341,13 +341,13 @@ test("StartAt.Init fast-connect guard neutralizes Canary window._ws synchronousl
     assert.equal(desc?.get, undefined);
 });
 
-test("SuperProperties patch synchronizes Desktop OS overrides including os_build_revision and client_version across getSuperProperties and base64", () => {
+test("SuperProperties patch synchronizes Desktop OS overrides including os_build_revision, client_version, and Linux metadata cleanup", () => {
     const { plugin } = loadPlugin({ plateforme: "windows" });
     const superPatch = plugin.patches.find((p: any) => p.find === "getSuperPropertiesBase64:");
     assert.ok(superPatch);
     assert.equal(superPatch.predicate(), true);
 
-    const fixture = "let a={os:\"Linux\",browser:\"Discord Client\",os_version:\"6.12.0\",distro:\"Arch\",browser_user_agent:\"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) discord/0.0.85 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36\",client_version:\"0.0.85\",client_build_number:698741,native_build_number:101645},s=\"\";function p(e){return JSON.stringify(e)}function eT(e){s=p(a={...a,...e})}eT({release_channel:\"stable\"});return {a,s};";
+    const fixture = "let a={os:\"Linux\",browser:\"Discord Client\",os_version:\"6.12.0\",distro:\"Arch\",window_manager:\"Hyprland\",runtime_environment:\"native\",display_server:\"wayland\",browser_user_agent:\"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) discord/0.0.85 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36\",client_version:\"0.0.85\",client_build_number:698741,native_build_number:101645},s=\"\";function p(e){return JSON.stringify(e)}function eT(e){s=p(a={...a,...e})}eT({release_channel:\"stable\"});return {a,s};";
     const patched = applyReplacements(fixture, superPatch.replacement);
     const result = new Function("$self", patched)(plugin);
 
@@ -359,12 +359,15 @@ test("SuperProperties patch synchronizes Desktop OS overrides including os_build
     assert.equal(result.a.os_version_is_release, true);
     assert.equal(result.a.client_version, "1.0.9274");
     assert.equal("distro" in result.a, false);
+    assert.equal("window_manager" in result.a, false);
+    assert.equal("runtime_environment" in result.a, false);
+    assert.equal("display_server" in result.a, false);
     assert.match(result.a.browser_user_agent, /^Mozilla\/5\.0 \(Windows NT 10\.0; Win64; x64\).*discord\/1\.0\.9274 Chrome\/152\.0\.7977\.169 Electron\/44\.12\.1/);
     assert.deepEqual(JSON.parse(result.s), { ...result.a });
 });
 
-test("SuperProperties patch is enabled and idempotent for Web/Mobile/VR, but skipped for Xbox and PlayStation Embedded consoles", () => {
-    for (const plateforme of ["web", "android", "mobile", "vr"]) {
+test("SuperProperties patch is enabled for Desktop/Web, and skipped for Mobile/VR/Console so REST stays native Desktop", () => {
+    for (const plateforme of ["windows", "macos", "web"]) {
         const { plugin } = loadPlugin({ plateforme });
         const superPatch = plugin.patches.find((p: any) => p.find === "getSuperPropertiesBase64:");
         const gwPatch = plugin.patches.find((p: any) => p.find === "_doIdentify(){");
@@ -380,7 +383,7 @@ test("SuperProperties patch is enabled and idempotent for Web/Mobile/VR, but ski
         assert.deepEqual(secondPass, spOut, `applySuperProperties must be idempotent for ${plateforme}`);
     }
 
-    for (const plateforme of ["xbox", "playstation"]) {
+    for (const plateforme of ["android", "mobile", "vr", "xbox", "playstation"]) {
         const { plugin } = loadPlugin({ plateforme });
         const superPatch = plugin.patches.find((p: any) => p.find === "getSuperPropertiesBase64:");
         const gwPatch = plugin.patches.find((p: any) => p.find === "_doIdentify(){");
@@ -392,104 +395,49 @@ test("SuperProperties patch is enabled and idempotent for Web/Mobile/VR, but ski
     }
 });
 
-test("Android and iOS profiles use real Discord RNA/CFNetwork schemas and strip desktop-only keys", () => {
-    const android = loadPlugin({ plateforme: "android" }).plugin.buildIdentifyProperties(DESKTOP_BASE);
-    assert.equal(android.os, "Android");
-    assert.equal(android.browser, "Discord Android");
-    assert.equal(android.device, "shiba");
-    assert.equal(android.os_version, "34");
-    assert.equal(android.client_version, "332.12 - rn");
-    assert.equal(android.client_build_number, 4025);
-    assert.equal(android.release_channel, "googleRelease");
-    assert.equal(android.design_id, 2);
-    assert.equal(android.browser_user_agent, "");
-    assert.equal(android.browser_version, "");
-    assert.equal(typeof android.device_vendor_id, "string");
-    assert.match(android.launch_signature, /^\d+000000$/);
-    assert.equal("os_sdk_version" in android, false);
-    assert.equal("native_build_number" in android, false);
-    assert.equal("gateway_connect_reasons" in android, false);
-    assert.equal("is_fast_connect" in android, false);
-    assert.equal("os_build_revision" in android, false);
-    assert.equal("os_arch" in android, false);
+test("Android, iOS, VR, Xbox, and PlayStation use minimal Gateway-only IDENTIFY overrides preserving authentic Desktop build/session metadata", () => {
+    const cases: Array<{ plateforme: string; os: string; browser: string; device: string; }> = [
+        { plateforme: "android", os: "Android", browser: "Discord Android", device: "Discord Android" },
+        { plateforme: "mobile", os: "iOS", browser: "Discord iOS", device: "iPhone" },
+        { plateforme: "vr", os: "Android", browser: "Discord VR", device: "Meta Quest" },
+        { plateforme: "xbox", os: "Xbox", browser: "Discord Embedded", device: "Xbox" },
+        { plateforme: "playstation", os: "Playstation", browser: "Discord Embedded", device: "PlayStation" },
+    ];
 
-    const ios = loadPlugin({ plateforme: "mobile" }).plugin.buildIdentifyProperties(DESKTOP_BASE);
-    assert.equal(ios.os, "iOS");
-    assert.equal(ios.browser, "Discord iOS");
-    assert.equal(ios.device, "iPhone17,3");
-    assert.equal(ios.os_version, "18.5");
-    assert.equal(ios.client_version, "321.0");
-    assert.equal(ios.client_build_number, 96963);
-    assert.equal(ios.release_channel, "stable");
-    assert.equal(ios.design_id, 2);
-    assert.equal(ios.browser_user_agent, "");
-    assert.equal(ios.browser_version, "");
-    assert.equal(typeof ios.device_vendor_id, "string");
-    assert.equal(ios.device_vendor_id, ios.device_vendor_id.toUpperCase());
-    assert.match(ios.launch_signature, /^\d+000000$/);
-    assert.equal("os_sdk_version" in ios, false);
-    assert.equal("native_build_number" in ios, false);
-    assert.equal("gateway_connect_reasons" in ios, false);
-    assert.equal("is_fast_connect" in ios, false);
+    for (const c of cases) {
+        const { plugin } = loadPlugin({ plateforme: c.plateforme });
+        const out = plugin.buildIdentifyProperties(DESKTOP_BASE);
+
+        assert.equal(out.os, c.os);
+        assert.equal(out.browser, c.browser);
+        assert.equal(out.device, c.device);
+
+        // Authentic host metadata must remain intact (no stale build numbers,
+        // synthetic launch_signature, or stripped installation/launch IDs).
+        assert.equal(out.client_build_number, DESKTOP_BASE.client_build_number);
+        assert.equal(out.client_version, DESKTOP_BASE.client_version);
+        assert.equal(out.release_channel, DESKTOP_BASE.release_channel);
+        assert.equal(out.launch_signature, DESKTOP_BASE.launch_signature);
+        assert.equal(out.installation_id, DESKTOP_BASE.installation_id);
+        assert.equal(out.client_launch_id, DESKTOP_BASE.client_launch_id);
+        assert.equal(out.client_heartbeat_session_id, DESKTOP_BASE.client_heartbeat_session_id);
+        assert.equal(out.browser_user_agent, DESKTOP_BASE.browser_user_agent);
+
+        // Gateway transport stays native Desktop (no forced JSON or disabled zstd).
+        assert.equal(plugin.shouldUseJsonGatewayEncoding(), false);
+        assert.equal(plugin.shouldAvoidNativeZstd(), false);
+    }
 });
 
-test("Xbox and PlayStation emit isolated Discord Embedded IDENTIFY payloads with no leaked Desktop session IDs", () => {
-    const psPlugin = loadPlugin({ plateforme: "playstation" }).plugin;
-    const ps = psPlugin.buildIdentifyProperties(DESKTOP_BASE);
-    assert.deepEqual({ ...ps }, {
-        os: "Playstation",
-        browser: "Discord Embedded",
-        device: "PlayStation",
-        system_locale: "en-US",
-        browser_user_agent: "Discord Embedded/0.0.8",
-        browser_version: "0.0.8",
-        client_build_number: 4440,
-        design_id: 0,
-        release_channel: "unknown",
-    });
-    assert.equal(psPlugin.shouldUseJsonGatewayEncoding(), true);
-    assert.equal(psPlugin.shouldAvoidNativeZstd(), true);
-
-    const xboxPlugin = loadPlugin({ plateforme: "xbox" }).plugin;
-    const xbox = xboxPlugin.buildIdentifyProperties(DESKTOP_BASE);
-    assert.deepEqual({ ...xbox }, {
-        os: "Xbox",
-        browser: "Discord Embedded",
-        device: "Xbox",
-        system_locale: "en-US",
-        browser_user_agent: "Discord Embedded/0.0.8",
-        browser_version: "0.0.8",
-        client_build_number: 4440,
-        design_id: 0,
-        release_channel: "unknown",
-    });
-    assert.equal(xboxPlugin.shouldUseJsonGatewayEncoding(), true);
-    assert.equal(xboxPlugin.shouldAvoidNativeZstd(), true);
-});
-
-test("VR profile uses Meta Quest Horizon OS Android/RNA schema and JSON Gateway encoding", () => {
-    const vrPlugin = loadPlugin({ plateforme: "vr" }).plugin;
-    const vr = vrPlugin.buildIdentifyProperties(DESKTOP_BASE);
-    assert.equal(vr.os, "Android");
-    assert.equal(vr.browser, "Discord VR");
-    assert.equal(vr.device, "Discord VR");
-    assert.equal(vr.os_version, "34");
-    assert.equal(vr.client_version, "332.12 - rn");
-    assert.equal(vr.client_build_number, 4025);
-    assert.equal(vr.release_channel, "googleRelease");
-    assert.equal(vr.design_id, 2);
-    assert.equal(vr.browser_user_agent, "");
-    assert.equal(vr.browser_version, "");
-    assert.match(vr.launch_signature, /^\d+000000$/);
-    assert.equal("native_build_number" in vr, false);
-    assert.equal("os_sdk_version" in vr, false);
-    assert.equal(vrPlugin.shouldUseJsonGatewayEncoding(), true);
-    assert.equal(vrPlugin.shouldAvoidNativeZstd(), false);
-});
-
-test("web platform uses Chrome os_version, strips Electron/discord tokens, and forces JSON + zlib-stream Gateway", () => {
+test("web platform uses Chrome os_version, strips Electron/Linux tokens, and forces JSON + zlib-stream Gateway", () => {
     const { plugin } = loadPlugin({ plateforme: "web" });
-    const out = plugin.buildIdentifyProperties(DESKTOP_BASE);
+    const out = plugin.buildIdentifyProperties({
+        ...DESKTOP_BASE,
+        distro: "Arch",
+        window_manager: "Hyprland",
+        runtime_environment: "native",
+        display_server: "wayland",
+    });
 
     assert.equal(out.browser, "Chrome");
     assert.equal(out.browser_version, "152.0.7977.169");
@@ -503,6 +451,8 @@ test("web platform uses Chrome os_version, strips Electron/discord tokens, and f
     assert.equal("native_build_number" in out, false);
     assert.equal("os_sdk_version" in out, false);
     assert.equal("os_build_revision" in out, false);
+    assert.equal("runtime_environment" in out, false);
+    assert.equal("display_server" in out, false);
     assert.equal(plugin.shouldUseJsonGatewayEncoding(), true);
     assert.equal(plugin.shouldAvoidNativeZstd(), true);
 
@@ -517,7 +467,11 @@ test("Desktop-to-macOS and Desktop-to-Linux from Windows use real OS versions, c
         plateforme: "macos",
         userAgent: DESKTOP_BASE.browser_user_agent,
         platform: "Win32"
-    }).plugin.buildIdentifyProperties(DESKTOP_BASE);
+    }).plugin.buildIdentifyProperties({
+        ...DESKTOP_BASE,
+        runtime_environment: "native",
+        display_server: "wayland",
+    });
 
     assert.equal(macos.os, "Mac OS X");
     assert.equal(macos.browser, "Discord Client");
@@ -527,6 +481,8 @@ test("Desktop-to-macOS and Desktop-to-Linux from Windows use real OS versions, c
     assert.equal(macos.native_build_number, null);
     assert.equal("os_build_revision" in macos, false);
     assert.equal("os_version_is_release" in macos, false);
+    assert.equal("runtime_environment" in macos, false);
+    assert.equal("display_server" in macos, false);
     assert.match(macos.browser_user_agent, /^Mozilla\/5\.0 \(Macintosh; Intel Mac OS X 10_15_7\).*discord\/0\.0\.340 Chrome\/152\.0\.7977\.169 Electron\/44\.12\.1/);
 
     const linux = loadPlugin({
@@ -547,16 +503,15 @@ test("Desktop-to-macOS and Desktop-to-Linux from Windows use real OS versions, c
     assert.match(linux.browser_user_agent, /^Mozilla\/5\.0 \(X11; Linux x86_64\).*discord\/0\.0\.85 Chrome\/152\.0\.7977\.169 Electron\/44\.12\.1/);
 });
 
-test("boot snapshot freezes platform, aggressiveSpoofing, aggressiveLevel, and mobileLaunchSignature until restart", () => {
+test("boot snapshot freezes platform, aggressiveSpoofing, and aggressiveLevel until restart", () => {
     const mobile = loadPlugin({ plateforme: "mobile" });
     mobile.plugin.start();
 
-    const firstSp = mobile.plugin.applySuperProperties(DESKTOP_BASE);
     mobile.settingsStore.plateforme = "windows";
     const idAfterChange = mobile.plugin.buildIdentifyProperties(DESKTOP_BASE);
     assert.equal(idAfterChange.os, "iOS");
     assert.equal(idAfterChange.browser, "Discord iOS");
-    assert.equal(idAfterChange.launch_signature, firstSp.launch_signature);
+    assert.equal(idAfterChange.device, "iPhone");
 
     const desktop = loadPlugin({
         plateforme: "windows",
@@ -591,33 +546,23 @@ test("CONNECTION_CLOSED 4004 auto-resets to native, syncs native IPC, and warns 
     assert.equal(native.logs.length, 0);
 });
 
-test("URL scoping and header rewriting keep Console on wss:// only and Mobile/VR on /api/ + wss:// only", () => {
+test("URL scoping and header rewriting only apply to Desktop-to-Desktop and Web, leaving Mobile/VR/Console headers untouched", () => {
     assert.equal(isDiscordTrafficUrl("https://discord.com/api/v9/users/@me"), true);
     assert.equal(isDiscordTrafficUrl("wss://gateway-us-east1-d.discord.gg/?encoding=etf&v=9"), true);
     assert.equal(isDiscordTrafficUrl("https://example.com/api"), false);
 
-    // Console: ONLY Gateway wss:// upgrades
-    for (const consolePlat of ["xbox", "playstation"] as const) {
-        assert.equal(shouldSpoofHeadersForUrl("wss://gateway.discord.gg/?encoding=json&v=9&compress=zlib-stream", consolePlat), true);
-        assert.equal(shouldSpoofHeadersForUrl("https://discord.com/api/v9/users/@me", consolePlat), false);
-        assert.equal(shouldSpoofHeadersForUrl("https://discord.com/channels/@me", consolePlat), false);
-        assert.equal(shouldSpoofHeadersForUrl("https://cdn.discordapp.com/avatars/1/a.png", consolePlat), false);
-    }
-
-    // Mobile / VR: Gateway wss:// + /api/ ONLY (never HTML app loads, assets, CDN, or captcha)
-    for (const mobilePlat of ["android", "mobile", "vr"] as const) {
-        assert.equal(shouldSpoofHeadersForUrl("wss://gateway.discord.gg/?encoding=json&v=9&compress=zstd-stream", mobilePlat), true);
-        assert.equal(shouldSpoofHeadersForUrl("https://discord.com/api/v9/users/@me", mobilePlat), true);
-        assert.equal(shouldSpoofHeadersForUrl("https://canary.discord.com/api/v9/science", mobilePlat), true);
-        assert.equal(shouldSpoofHeadersForUrl("https://discord.com/channels/@me", mobilePlat), false);
-        assert.equal(shouldSpoofHeadersForUrl("https://discord.com/assets/1234.js", mobilePlat), false);
-        assert.equal(shouldSpoofHeadersForUrl("https://cdn.discordapp.com/avatars/1/a.png", mobilePlat), false);
-        assert.equal(shouldSpoofHeadersForUrl("https://hcaptcha.com/checksiteconfig", mobilePlat), false);
+    // Non-desktop targets NEVER rewrite HTTP or WebSocket headers
+    for (const nonDesktop of ["android", "mobile", "vr", "xbox", "playstation"] as const) {
+        assert.equal(shouldSpoofHeadersForUrl("wss://gateway.discord.gg/?encoding=etf&v=9&compress=zstd-stream", nonDesktop), false);
+        assert.equal(shouldSpoofHeadersForUrl("https://discord.com/api/v9/users/@me", nonDesktop), false);
+        assert.equal(shouldSpoofHeadersForUrl("https://canary.discord.com/api/v9/science", nonDesktop), false);
+        assert.equal(shouldSpoofHeadersForUrl("https://discord.com/channels/@me", nonDesktop), false);
     }
 
     // Desktop / Web: Discord app/API/Gateway hosts (never third-party)
     assert.equal(shouldSpoofHeadersForUrl("https://discord.com/channels/@me", "linux"), true);
     assert.equal(shouldSpoofHeadersForUrl("https://discord.com/api/v9/users/@me", "web"), true);
+    assert.equal(shouldSpoofHeadersForUrl("wss://gateway.discord.gg/?encoding=json&v=9", "web"), true);
     assert.equal(shouldSpoofHeadersForUrl("https://example.com/api/v9/users/@me", "web"), false);
 
     const baseHeaders = {
@@ -640,26 +585,13 @@ test("URL scoping and header rewriting keep Console on wss:// only and Mobile/VR
     assert.match(webHeaders["Sec-CH-UA"], /Google Chrome/);
     assert.equal(webHeaders["Sec-CH-UA-Platform"], "\"Windows\"");
 
-    const iosHeaders = applySpoofedRequestHeaders(baseHeaders, "mobile", "windows");
-    assert.equal(iosHeaders["User-Agent"], "Discord/96963 CFNetwork/3826.500.131 Darwin/24.5.0");
-    assert.equal("sec-ch-ua" in iosHeaders, false);
-    assert.equal("sec-ch-ua-platform" in iosHeaders, false);
-    assert.equal(iosHeaders.Authorization, "keep-me");
-
-    const androidHeaders = applySpoofedRequestHeaders(baseHeaders, "android", "windows");
-    assert.equal(androidHeaders["User-Agent"], "Discord-Android/332012;RNA");
-    assert.equal("sec-ch-ua" in androidHeaders, false);
-
-    const vrHeaders = applySpoofedRequestHeaders(baseHeaders, "vr", "windows");
-    assert.equal(vrHeaders["User-Agent"], "Discord-Android/332012;RNA");
-    assert.equal("sec-ch-ua" in vrHeaders, false);
-
-    const psHeaders = applySpoofedRequestHeaders(baseHeaders, "playstation", "windows");
-    assert.equal(psHeaders["User-Agent"], "Discord Embedded/0.0.8");
-    assert.equal("sec-ch-ua" in psHeaders, false);
+    for (const nonDesktop of ["android", "mobile", "vr", "xbox", "playstation"] as const) {
+        const untouched = applySpoofedRequestHeaders(baseHeaders, nonDesktop, "windows");
+        assert.equal(untouched, baseHeaders, `headers must remain untouched for ${nonDesktop}`);
+    }
 });
 
-test("native.ts installs hook once and dynamically resyncs activePlatform across renderer soft reloads", () => {
+test("native.ts installs hook once, resyncs across soft reloads, and leaves non-desktop headers untouched", () => {
     const nativeMod = loadNativeModule({ enabled: true, plateforme: "native", processPlatform: "win32" });
     assert.deepEqual(JSON.parse(JSON.stringify(nativeMod.registeredFilter)), { urls: ["<all_urls>"] });
 
@@ -673,19 +605,25 @@ test("native.ts installs hook once and dynamically resyncs activePlatform across
     const nativeWs = nativeMod.runBeforeSendHeaders("wss://gateway.discord.gg/?v=9", baseHeaders);
     assert.equal(nativeWs["User-Agent"], DESKTOP_BASE.browser_user_agent);
 
-    // Renderer soft-reloads into PlayStation -> Gateway wss:// spoofed, REST HTTPS untouched
-    assert.equal(nativeMod.exports.syncActivePlatform({}, "playstation"), "playstation");
-    const psWs = nativeMod.runBeforeSendHeaders("wss://gateway.discord.gg/?encoding=json&v=9", baseHeaders);
-    assert.equal(psWs["User-Agent"], "Discord Embedded/0.0.8");
-    assert.equal("Sec-CH-UA" in psWs, false);
+    // Renderer soft-reloads into Android / PlayStation -> both WS and REST stay untouched
+    for (const nonDesktop of ["android", "playstation"]) {
+        assert.equal(nativeMod.exports.syncActivePlatform({}, nonDesktop), nonDesktop);
+        const ws = nativeMod.runBeforeSendHeaders("wss://gateway.discord.gg/?encoding=etf&v=9", baseHeaders);
+        assert.equal(ws["User-Agent"], DESKTOP_BASE.browser_user_agent);
+        const rest = nativeMod.runBeforeSendHeaders("https://canary.discord.com/api/v9/users/@me", baseHeaders);
+        assert.equal(rest["User-Agent"], DESKTOP_BASE.browser_user_agent);
+    }
 
-    const psRest = nativeMod.runBeforeSendHeaders("https://discord.com/api/v9/users/@me", baseHeaders);
-    assert.equal(psRest["User-Agent"], DESKTOP_BASE.browser_user_agent);
+    // Renderer soft-reloads into Linux -> aligned Desktop UA & Client Hints applied
+    assert.equal(nativeMod.exports.syncActivePlatform({}, "linux"), "linux");
+    const linuxRest = nativeMod.runBeforeSendHeaders("https://canary.discord.com/api/v9/users/@me", baseHeaders);
+    assert.match(linuxRest["User-Agent"], /^Mozilla\/5\.0 \(X11; Linux x86_64\).*discord\/0\.0\.85/);
+    assert.equal(linuxRest["Sec-CH-UA-Platform"], "\"Linux\"");
 
     // Reset back to native -> untouched again
     assert.equal(nativeMod.exports.syncActivePlatform({}, "native"), "native");
-    const resetWs = nativeMod.runBeforeSendHeaders("wss://gateway.discord.gg/?v=9", baseHeaders);
-    assert.equal(resetWs["User-Agent"], DESKTOP_BASE.browser_user_agent);
+    const resetRest = nativeMod.runBeforeSendHeaders("https://canary.discord.com/api/v9/users/@me", baseHeaders);
+    assert.equal(resetRest["User-Agent"], DESKTOP_BASE.browser_user_agent);
 });
 
 test("GatewaySocket patches neutralize fast-connect, force JSON encoding, and disable native zstd when required", () => {

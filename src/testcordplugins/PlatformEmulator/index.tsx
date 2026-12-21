@@ -14,11 +14,8 @@ import { showToast, Toasts } from "@webpack/common";
 
 import {
     applyPlatformProperties,
-    deriveDeterministicUuid,
     DESKTOP_PLATFORMS,
     type DesktopPlatform,
-    generateMobileLaunchSignature,
-    MOBILE_RNA_PLATFORMS,
     normalizePlatformKey,
     PLATFORM_INFOS,
     type PlatformKey,
@@ -28,20 +25,17 @@ import {
 } from "./profiles";
 
 const logger = new Logger("PlatformEmulator");
-const VENDOR_ID_STORAGE_KEY = "PlatformEmulator_vendor_id";
 
 const Native = (typeof IS_DISCORD_DESKTOP !== "undefined" && IS_DISCORD_DESKTOP && typeof VencordNative !== "undefined")
     ? (VencordNative.pluginHelpers?.PlatformEmulator as PluginNative<typeof import("./native")> | undefined)
     : undefined;
 
 let fastConnectTrapInstalled = false;
-let cachedVendorId: string | null = null;
 
 interface BootSnapshot {
     platform: PlatformKey;
     aggressiveSpoofing: boolean;
     aggressiveLevel: string;
-    mobileLaunchSignature: string;
 }
 
 let bootSnapshot: BootSnapshot | null = null;
@@ -57,32 +51,6 @@ function detectHostPlatform(): DesktopPlatform | "web" {
     return "windows";
 }
 
-function getOrCreateVendorId(baseProperties: Record<string, any>): string {
-    if (cachedVendorId) return cachedVendorId;
-    try {
-        const stored = typeof window !== "undefined" ? window.localStorage?.getItem(VENDOR_ID_STORAGE_KEY) : null;
-        if (stored) {
-            cachedVendorId = stored;
-            return stored;
-        }
-    } catch { /* ignore */ }
-
-    const seed = String(
-        baseProperties.installation_id
-        ?? baseProperties.client_launch_id
-        ?? baseProperties.launch_signature
-        ?? "testcord-platform-emulator"
-    );
-    const derived = deriveDeterministicUuid(seed);
-    cachedVendorId = derived;
-    try {
-        if (typeof window !== "undefined") {
-            window.localStorage?.setItem(VENDOR_ID_STORAGE_KEY, derived);
-        }
-    } catch { /* ignore */ }
-    return derived;
-}
-
 const settings = definePluginSettings({
     plateforme: {
         type: OptionType.SELECT,
@@ -95,11 +63,11 @@ const settings = definePluginSettings({
             { label: "Linux (Desktop)", value: "linux" },
             { label: "macOS (Desktop)", value: "macos" },
             { label: "Web (Chrome)", value: "web" },
-            { label: "Android (Mobile — Higher Risk)", value: "android" },
-            { label: "iOS / iPhone (Mobile — Higher Risk)", value: "mobile" },
-            { label: "Xbox (Console — Embedded Gateway)", value: "xbox" },
-            { label: "PlayStation (Console — Embedded Gateway)", value: "playstation" },
-            { label: "VR Headset (Meta Quest — Higher Risk)", value: "vr" }
+            { label: "Android (Mobile — Gateway Only)", value: "android" },
+            { label: "iOS / iPhone (Mobile — Gateway Only)", value: "mobile" },
+            { label: "Xbox (Console — Gateway Only)", value: "xbox" },
+            { label: "PlayStation (Console — Gateway Only)", value: "playstation" },
+            { label: "VR Headset (Meta Quest — Gateway Only)", value: "vr" }
         ],
     },
     aggressiveSpoofing: {
@@ -132,7 +100,6 @@ function captureBootSnapshot(): BootSnapshot {
         platform: getSelectedPlatform(),
         aggressiveSpoofing: Boolean(settings.store.aggressiveSpoofing),
         aggressiveLevel: String(settings.store.aggressiveLevel ?? "medium"),
-        mobileLaunchSignature: generateMobileLaunchSignature(),
     };
     return bootSnapshot;
 }
@@ -242,8 +209,6 @@ function buildCoherentProperties(baseProperties: Record<string, any> = {}): Reco
     if (platform === "native") return baseProperties;
 
     const hostPlatform = detectHostPlatform();
-    const isMobileRna = MOBILE_RNA_PLATFORMS.has(platform);
-    const vendorId = isMobileRna ? getOrCreateVendorId(baseProperties) : undefined;
 
     return applyPlatformProperties(baseProperties, {
         platform,
@@ -251,8 +216,6 @@ function buildCoherentProperties(baseProperties: Record<string, any> = {}): Reco
         aggressiveSpoofing: snap.aggressiveSpoofing,
         aggressiveLevel: snap.aggressiveLevel,
         currentUa: typeof navigator !== "undefined" ? navigator.userAgent : undefined,
-        vendorId,
-        mobileLaunchSignature: isMobileRna ? snap.mobileLaunchSignature : undefined,
     });
 }
 
@@ -276,7 +239,7 @@ export default definePlugin({
     settings,
     settingsAboutComponent: () => (
         <Notice.Warning>
-            PlatformEmulator aligns Gateway IDENTIFY, Gateway wire encoding, REST X-Super-Properties (where applicable), and scoped HTTP/WebSocket headers. Desktop-to-Desktop and Web are safest. Xbox and PlayStation isolate an authentic Discord Embedded Gateway session while keeping REST native Desktop to avoid outdated-build breakage. Mobile and VR still carry non-zero risk because Electron&apos;s TLS fingerprint and Gateway capabilities still differ from native apps.
+            Desktop-to-Desktop and Web align IDENTIFY, X-Super-Properties, and Chromium headers. Mobile, VR, Xbox, and PlayStation use minimal Gateway-only IDENTIFY overrides while keeping REST traffic, headers, build numbers, and session IDs untouched to prevent 401/4004 session invalidation. Note: restarting Discord with DevTools open while NoDevtoolsWarning is disabled will also log you out due to Discord&apos;s built-in token hiding.
         </Notice.Warning>
     ),
     patches: [
@@ -285,7 +248,7 @@ export default definePlugin({
             predicate: () => shouldPatchSuperProperties(),
             replacement: {
                 // Keep REST X-Super-Properties and Gateway handleIdentify() synchronized
-                // for Desktop, Web, Mobile, and VR profiles (skipped for Embedded consoles).
+                // for Chromium-family profiles (Desktop-to-Desktop and Chrome Web only).
                 match: /function (\i)\((\i)\)\{(\i)=(\i)\((\i)=\{\.\.\.\5,\.\.\.\2\}\)\}/,
                 replace: "function $1($2){$3=$4($5=$self.applySuperProperties({...$5,...$2}))}"
             }
@@ -306,14 +269,13 @@ export default definePlugin({
                     replace: "$self.buildIdentifyProperties($&)"
                 },
                 {
-                    // Force JSON Gateway encoding (instead of Desktop-only ETF) for Web, Mobile,
-                    // Console, and VR profiles so the WebSocket URL/wire format matches the spoof.
+                    // Force JSON Gateway encoding (instead of Desktop-only ETF) for Web profiles.
                     match: /let (\i)=void 0!==(\i)\?\2:(\i);(\i\.\i\.isDiscordGatewayPlaintextSet\(\))&&\(\1=\3\)/,
                     replace: "let $1=void 0!==$2?$2:$3;($4||$self.shouldUseJsonGatewayEncoding())&&($1=$3)"
                 },
                 {
-                    // Disable Desktop native discord_zstd on Web and Console Embedded profiles
-                    // so Discord falls through cleanly to zlib-stream + json.
+                    // Disable Desktop native discord_zstd on Web profiles so Discord falls
+                    // through cleanly to zlib-stream + json.
                     match: /static canUse\(\)\{return ([^}]+)\}getAlgorithm\(\)\{return"zstd-stream"\}/,
                     replace: "static canUse(){return !$self.shouldAvoidNativeZstd()&&($1)}getAlgorithm(){return\"zstd-stream\"}"
                 },

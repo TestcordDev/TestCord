@@ -19,35 +19,27 @@ export const PLATFORM_INFOS: Record<Exclude<PlatformKey, "native">, PlatformInfo
     windows: { label: "Windows", os: "Windows", browser: "Discord Client", desktop: true },
     linux: { label: "Linux", os: "Linux", browser: "Discord Client", desktop: true },
     macos: { label: "macOS", os: "Mac OS X", browser: "Discord Client", desktop: true },
-    android: { label: "Android", os: "Android", browser: "Discord Android", device: "shiba" },
-    mobile: { label: "iOS (iPhone)", os: "iOS", browser: "Discord iOS", device: "iPhone17,3" },
+    android: { label: "Android", os: "Android", browser: "Discord Android", device: "Discord Android" },
+    mobile: { label: "iOS (iPhone)", os: "iOS", browser: "Discord iOS", device: "iPhone" },
     xbox: { label: "Xbox", os: "Xbox", browser: "Discord Embedded", device: "Xbox" },
     playstation: { label: "PlayStation", os: "Playstation", browser: "Discord Embedded", device: "PlayStation" },
-    vr: { label: "VR Headset", os: "Android", browser: "Discord VR", device: "Discord VR" },
+    vr: { label: "VR Headset", os: "Android", browser: "Discord VR", device: "Meta Quest" },
     web: { label: "Web (Chrome)", browser: "Chrome", device: "" },
 };
 
 export const DESKTOP_PLATFORMS = new Set<string>(["windows", "linux", "macos"]);
-export const EMBEDDED_PLATFORMS = new Set<string>(["xbox", "playstation"]);
-export const MOBILE_RNA_PLATFORMS = new Set<string>(["android", "mobile", "vr"]);
-export const JSON_GATEWAY_PLATFORMS = new Set<string>(["web", "android", "mobile", "xbox", "playstation", "vr"]);
-export const ZLIB_ONLY_GATEWAY_PLATFORMS = new Set<string>(["web", "xbox", "playstation"]);
-
-// Real Discord mobile / embedded client build schemas (per docs.discord.food):
-// - Android UA code: <major><channelDigit: 0=stable><minorPadded> -> 332 + 0 + 12 = 332012
-// - Android client_build_number is a 4-digit internal RN build, distinct from the UA versionCode
-// - iOS uses CFNetwork UA ("Discord/<build> CFNetwork/<ver> Darwin/<ver>") matching its 5-digit client_build_number
-// - Embedded console clients use Discord Embedded/0.0.8 + build 4440 + design_id 0 + release_channel "unknown"
-const ANDROID_RNA_VERSION = "332.12";
-const ANDROID_RNA_UA_CODE = 332012;
-const ANDROID_RNA_BUILD_NUMBER = 4025;
-
-const IOS_CLIENT_VERSION = "321.0";
-const IOS_CLIENT_BUILD_NUMBER = 96963;
-const IOS_CFNETWORK_USER_AGENT = `Discord/${IOS_CLIENT_BUILD_NUMBER} CFNetwork/3826.500.131 Darwin/24.5.0`;
-
-const EMBEDDED_VERSION = "0.0.8";
-const EMBEDDED_BUILD_NUMBER = 4440;
+// Non-desktop platforms (Android, iOS, VR, Xbox, PlayStation) MUST use minimal
+// Gateway-only IDENTIFY overrides ({ os, browser, device }) and leave REST
+// X-Super-Properties, HTTP/WS User-Agent, client_build_number, launch_signature,
+// installation_id, and Gateway encoding/compression 100% authentic Desktop.
+// Rewriting REST headers/SuperProperties or forging fake mobile/embedded build
+// numbers from an Electron/Canary host creates impossible server-side
+// contradictions (e.g. Discord-Android UA + Origin: canary.discord.com +
+// platform=0 REST endpoints + stale build numbers) that cause immediate 401
+// token revocation right after Gateway READY.
+export const GATEWAY_ONLY_PLATFORMS = new Set<string>(["android", "mobile", "xbox", "playstation", "vr"]);
+export const JSON_GATEWAY_PLATFORMS = new Set<string>(["web"]);
+export const ZLIB_ONLY_GATEWAY_PLATFORMS = new Set<string>(["web"]);
 
 const DISCORD_HOST_SUFFIXES = [
     "discord.com",
@@ -71,38 +63,11 @@ const WEB_STRIPPED_KEYS = [
     "os_version_is_release",
     "distro",
     "window_manager",
+    "runtime_environment",
+    "display_server",
     "os_arch",
     "app_arch",
     "install_source",
-] as const;
-
-// Desktop/browser-only keys stripped when emulating native Android/iOS/VR RNA apps.
-const NON_BROWSER_STRIPPED_KEYS = [
-    "native_build_number",
-    "os_sdk_version",
-    "os_build_revision",
-    "os_version_is_release",
-    "distro",
-    "window_manager",
-    "device_model_name",
-    "os_arch",
-    "app_arch",
-    "install_source",
-    "gateway_connect_reasons",
-    "is_fast_connect",
-    "referrer",
-    "referring_domain",
-    "referrer_current",
-    "referring_domain_current",
-    "search_engine",
-    "search_engine_current",
-    "mp_keyword",
-    "mp_keyword_current",
-    "utm_source",
-    "utm_medium",
-    "utm_campaign",
-    "utm_content",
-    "utm_term",
 ] as const;
 
 export function normalizePlatformKey(raw: unknown): PlatformKey {
@@ -113,12 +78,10 @@ export function normalizePlatformKey(raw: unknown): PlatformKey {
 }
 
 export function usesSuperPropertiesSync(platform: PlatformKey): boolean {
-    // Embedded console clients (Xbox / PlayStation) are voice/presence bridges,
-    // not full REST clients. Rewriting Desktop REST X-Super-Properties to
-    // Discord Embedded/4440 downgrades experiments and contradicts chat/REST traffic;
-    // keeping REST native Desktop while sending an independent Embedded IDENTIFY
-    // avoids client_launch_id collisions and feature breakage.
-    return platform !== "native" && !EMBEDDED_PLATFORMS.has(platform);
+    // Only Desktop-to-Desktop and Chrome Web are genuine Chromium engines whose
+    // REST X-Super-Properties can be aligned coherently with Electron traffic.
+    // Mobile, VR, and Console keep REST 100% authentic native Desktop.
+    return DESKTOP_PLATFORMS.has(platform) || platform === "web";
 }
 
 export function shouldUseJsonGatewayEncoding(platform: PlatformKey): boolean {
@@ -145,10 +108,13 @@ export function isDiscordTrafficUrl(url: string): boolean {
     }
 }
 
-// Scopes outbound User-Agent / Sec-CH-UA* rewriting per platform family so we
-// never slap mobile/embedded UAs onto HTML app loads, JS assets, CDN, or captcha.
+// Scopes outbound User-Agent / Sec-CH-UA* rewriting strictly to Chromium-family
+// targets (Desktop-to-Desktop and Chrome Web). Non-desktop targets (Android,
+// iOS, VR, Xbox, PlayStation) keep Electron's native headers untouched so
+// Origin/Referer/Sec-Fetch-* never contradict a forged mobile/embedded UA.
 export function shouldSpoofHeadersForUrl(url: string, platform: PlatformKey): boolean {
     if (platform === "native" || !url) return false;
+    if (GATEWAY_ONLY_PLATFORMS.has(platform)) return false;
     if (!/^(?:https?|wss?):\/\//i.test(url)) return false;
 
     let parsed: URL;
@@ -158,28 +124,6 @@ export function shouldSpoofHeadersForUrl(url: string, platform: PlatformKey): bo
         return false;
     }
 
-    const isWs = parsed.protocol === "ws:" || parsed.protocol === "wss:";
-    if (isWs) {
-        return hostMatchesSuffixes(parsed.hostname, DISCORD_APP_HOST_SUFFIXES);
-    }
-
-    // Console embedded profiles only rewrite the Gateway WebSocket upgrade;
-    // HTTPS REST/app/CDN traffic stays 100% authentic native Desktop.
-    if (EMBEDDED_PLATFORMS.has(platform)) {
-        return false;
-    }
-
-    // Mobile & VR profiles only rewrite Discord REST /api/ calls (which carry
-    // spoofed X-Super-Properties) and Gateway upgrades; HTML/assets/CDN/captcha
-    // keep Chromium's real browser headers so Cloudflare/WAF never sees a
-    // native mobile UA loading web app bundles.
-    if (MOBILE_RNA_PLATFORMS.has(platform)) {
-        return hostMatchesSuffixes(parsed.hostname, DISCORD_APP_HOST_SUFFIXES)
-            && parsed.pathname.startsWith("/api/");
-    }
-
-    // Desktop-to-Desktop and Chrome Web are genuine Chromium browser engines,
-    // so keeping all Discord app/API/Gateway traffic aligned is safe and coherent.
     return hostMatchesSuffixes(parsed.hostname, DISCORD_APP_HOST_SUFFIXES);
 }
 
@@ -287,54 +231,15 @@ function resolveDesktopClientVersion(
 }
 
 export function getSpoofedHttpUserAgent(
-    platform: Exclude<PlatformKey, "native">,
+    platform: DesktopPlatform | "web",
     currentUa: string | undefined,
     hostPlatform: DesktopPlatform | "web"
 ): string {
-    switch (platform) {
-        case "windows":
-        case "linux":
-        case "macos": {
-            const clientVersion = platform !== hostPlatform ? resolveDesktopProfile(platform).clientVersion : undefined;
-            return rewriteDesktopUserAgent(currentUa, platform, clientVersion);
-        }
-        case "web":
-            return buildWebUserAgent(currentUa, hostPlatform === "web" ? "windows" : hostPlatform);
-        case "android":
-        case "vr":
-            return `Discord-Android/${ANDROID_RNA_UA_CODE};RNA`;
-        case "mobile":
-            return IOS_CFNETWORK_USER_AGENT;
-        case "xbox":
-        case "playstation":
-            return `Discord Embedded/${EMBEDDED_VERSION}`;
+    if (platform === "web") {
+        return buildWebUserAgent(currentUa, hostPlatform === "web" ? "windows" : hostPlatform);
     }
-}
-
-function hashSeed(input: string, salt: number): number {
-    let h = (0x811c9dc5 ^ salt) >>> 0;
-    for (let i = 0; i < input.length; i++) {
-        h ^= input.charCodeAt(i);
-        h = Math.imul(h, 0x01000193) >>> 0;
-    }
-    return h >>> 0;
-}
-
-export function deriveDeterministicUuid(seed: string): string {
-    const p1 = hashSeed(seed, 0x11).toString(16).padStart(8, "0");
-    const p2 = hashSeed(seed, 0x22).toString(16).padStart(8, "0");
-    const p3 = hashSeed(seed, 0x33).toString(16).padStart(8, "0");
-    const p4 = hashSeed(seed, 0x44).toString(16).padStart(8, "0");
-    const hex = `${p1}${p2}${p3}${p4}`;
-    // RFC 4122 version 4 / variant 1 format.
-    const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
-
-// Real Discord mobile clients emit launch_signature as a Unix timestamp in
-// nanoseconds (string), not the Desktop libdiscore UUIDv4 bitfield.
-export function generateMobileLaunchSignature(nowMs: number = Date.now()): string {
-    return `${Math.trunc(nowMs)}000000`;
+    const clientVersion = platform !== hostPlatform ? resolveDesktopProfile(platform).clientVersion : undefined;
+    return rewriteDesktopUserAgent(currentUa, platform, clientVersion);
 }
 
 export interface ApplyPlatformOptions {
@@ -343,8 +248,6 @@ export interface ApplyPlatformOptions {
     aggressiveSpoofing?: boolean;
     aggressiveLevel?: "low" | "medium" | "high" | string;
     currentUa?: string;
-    vendorId?: string;
-    mobileLaunchSignature?: string;
 }
 
 export function applyPlatformProperties(
@@ -356,23 +259,15 @@ export function applyPlatformProperties(
 
     const info = PLATFORM_INFOS[platform];
 
-    // Console Embedded (Xbox / PlayStation): emit a clean, self-contained
-    // Discord Embedded IDENTIFY object with NO leaked Desktop launch/session IDs
-    // (client_launch_id, launch_signature, installation_id, native_build_number)
-    // so it never collides with the host's native Desktop REST session.
-    if (EMBEDDED_PLATFORMS.has(platform)) {
+    // Non-desktop platforms (Android, iOS, VR, Xbox, PlayStation):
+    // Keep every authentic Desktop session/build/launch/installation field
+    // intact and override ONLY { os, browser, device } inside Gateway IDENTIFY.
+    if (GATEWAY_ONLY_PLATFORMS.has(platform)) {
         return {
-            os: info.os,
+            ...baseProperties,
+            ...(info.os ? { os: info.os } : {}),
             browser: info.browser,
-            device: info.device ?? "",
-            system_locale: typeof baseProperties.system_locale === "string" && baseProperties.system_locale
-                ? baseProperties.system_locale
-                : "en-US",
-            browser_user_agent: `Discord Embedded/${EMBEDDED_VERSION}`,
-            browser_version: EMBEDDED_VERSION,
-            client_build_number: EMBEDDED_BUILD_NUMBER,
-            design_id: 0,
-            release_channel: "unknown",
+            ...(info.device !== undefined ? { device: info.device } : {}),
         };
     }
 
@@ -399,12 +294,16 @@ export function applyPlatformProperties(
             if (desktop === "windows") {
                 delete next.distro;
                 delete next.window_manager;
+                delete next.runtime_environment;
+                delete next.display_server;
                 next.os_sdk_version = "22631";
                 next.os_version_is_release = true;
                 next.os_build_revision = "4317";
             } else if (desktop === "macos") {
                 delete next.distro;
                 delete next.window_manager;
+                delete next.runtime_environment;
+                delete next.display_server;
                 delete next.os_build_revision;
                 delete next.os_version_is_release;
                 next.os_sdk_version = "24";
@@ -434,54 +333,17 @@ export function applyPlatformProperties(
         return next;
     }
 
-    if (platform === "web") {
-        const fallbackHost: DesktopPlatform = hostPlatform === "web" ? "windows" : hostPlatform;
-        const currentUa = typeof next.browser_user_agent === "string" ? next.browser_user_agent : opts.currentUa;
-        for (const key of WEB_STRIPPED_KEYS) delete next[key];
-        const osName = typeof next.os === "string" && next.os ? next.os : resolveDesktopProfile(fallbackHost).os;
-        next.os = osName;
-        next.os_version = resolveWebOsVersion(osName);
-        next.browser = "Chrome";
-        next.device = "";
-        next.browser_user_agent = buildWebUserAgent(currentUa, fallbackHost);
-        next.browser_version = detectChromeVersion(currentUa);
-        return next;
-    }
-
-    // Mobile / VR (Android, iOS, Meta Quest Horizon OS native app):
-    // Strip desktop/browser-only fields and emit real RNA / CFNetwork schemas.
-    for (const key of NON_BROWSER_STRIPPED_KEYS) delete next[key];
-    next.os = info.os;
-    next.browser = info.browser;
-    next.device = info.device ?? "";
-    if (next.system_locale === undefined) {
-        next.system_locale = "en-US";
-    }
-    if (opts.mobileLaunchSignature) {
-        next.launch_signature = opts.mobileLaunchSignature;
-    }
-
-    if (platform === "android" || platform === "vr") {
-        next.os_version = "34";
-        next.browser_user_agent = "";
-        next.browser_version = "";
-        next.client_version = `${ANDROID_RNA_VERSION} - rn`;
-        next.client_build_number = ANDROID_RNA_BUILD_NUMBER;
-        next.release_channel = "googleRelease";
-        next.design_id = 2;
-        if (opts.vendorId) next.device_vendor_id = opts.vendorId;
-        return next;
-    }
-
-    // iOS ("mobile")
-    next.os_version = "18.5";
-    next.browser_user_agent = "";
-    next.browser_version = "";
-    next.client_version = IOS_CLIENT_VERSION;
-    next.client_build_number = IOS_CLIENT_BUILD_NUMBER;
-    next.release_channel = "stable";
-    next.design_id = 2;
-    if (opts.vendorId) next.device_vendor_id = opts.vendorId.toUpperCase();
+    // Web (Chrome): strip Desktop-only keys while preserving real build/session metadata.
+    const fallbackHost: DesktopPlatform = hostPlatform === "web" ? "windows" : hostPlatform;
+    const currentUa = typeof next.browser_user_agent === "string" ? next.browser_user_agent : opts.currentUa;
+    for (const key of WEB_STRIPPED_KEYS) delete next[key];
+    const osName = typeof next.os === "string" && next.os ? next.os : resolveDesktopProfile(fallbackHost).os;
+    next.os = osName;
+    next.os_version = resolveWebOsVersion(osName);
+    next.browser = "Chrome";
+    next.device = "";
+    next.browser_user_agent = buildWebUserAgent(currentUa, fallbackHost);
+    next.browser_version = detectChromeVersion(currentUa);
     return next;
 }
 
@@ -505,18 +367,21 @@ function findHeaderValue(headers: Record<string, string>, target: string): strin
     return undefined;
 }
 
-// Rewrites User-Agent and Sec-CH-UA* headers on scoped Discord traffic so HTTP
-// and WebSocket upgrade headers stay synchronized with X-Super-Properties and IDENTIFY.
+// Rewrites User-Agent and Sec-CH-UA* headers strictly on Desktop-to-Desktop and
+// Chrome Web targets. Non-desktop targets (Android, iOS, VR, Xbox, PlayStation)
+// return requestHeaders untouched to avoid conflicting with browser/Electron headers.
 export function applySpoofedRequestHeaders(
     requestHeaders: Record<string, string>,
     platform: PlatformKey,
     hostPlatform: DesktopPlatform | "web"
 ): Record<string, string> {
-    if (platform === "native" || platform === hostPlatform) return requestHeaders;
+    if (platform === "native" || platform === hostPlatform || GATEWAY_ONLY_PLATFORMS.has(platform)) {
+        return requestHeaders;
+    }
 
     const headers: Record<string, string> = { ...requestHeaders };
     const currentUa = findHeaderValue(headers, "User-Agent");
-    const spoofedUa = getSpoofedHttpUserAgent(platform, currentUa, hostPlatform);
+    const spoofedUa = getSpoofedHttpUserAgent(platform as DesktopPlatform | "web", currentUa, hostPlatform);
 
     deleteHeaderCaseInsensitive(headers, "User-Agent");
     headers["User-Agent"] = spoofedUa;
@@ -529,24 +394,14 @@ export function applySpoofedRequestHeaders(
         return headers;
     }
 
-    if (platform === "web") {
-        const chromeMajor = detectChromeVersion(currentUa).split(".")[0];
-        const fallbackHost: DesktopPlatform = hostPlatform === "web" ? "windows" : hostPlatform;
-        deleteHeaderCaseInsensitive(headers, "Sec-CH-UA");
-        deleteHeaderCaseInsensitive(headers, "Sec-CH-UA-Platform");
-        deleteHeaderCaseInsensitive(headers, "Sec-CH-UA-Mobile");
-        headers["Sec-CH-UA"] = `"Chromium";v="${chromeMajor}", "Google Chrome";v="${chromeMajor}", "Not_A Brand";v="99"`;
-        headers["Sec-CH-UA-Platform"] = getClientHintPlatform(fallbackHost);
-        headers["Sec-CH-UA-Mobile"] = "?0";
-        return headers;
-    }
-
-    // Non-Chromium platforms (Android, iOS, Xbox, PlayStation, VR): remove
-    // desktop Electron Client Hints so headers never contradict User-Agent.
-    for (const key of Object.keys(headers)) {
-        if (key.toLowerCase().startsWith("sec-ch-ua")) {
-            delete headers[key];
-        }
-    }
+    // Web (Chrome)
+    const chromeMajor = detectChromeVersion(currentUa).split(".")[0];
+    const fallbackHost: DesktopPlatform = hostPlatform === "web" ? "windows" : hostPlatform;
+    deleteHeaderCaseInsensitive(headers, "Sec-CH-UA");
+    deleteHeaderCaseInsensitive(headers, "Sec-CH-UA-Platform");
+    deleteHeaderCaseInsensitive(headers, "Sec-CH-UA-Mobile");
+    headers["Sec-CH-UA"] = `"Chromium";v="${chromeMajor}", "Google Chrome";v="${chromeMajor}", "Not_A Brand";v="99"`;
+    headers["Sec-CH-UA-Platform"] = getClientHintPlatform(fallbackHost);
+    headers["Sec-CH-UA-Mobile"] = "?0";
     return headers;
 }
