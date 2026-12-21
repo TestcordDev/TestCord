@@ -30,6 +30,7 @@ function load(name, exports) {
         OptionType: { BOOLEAN: 3, SELECT: 4, SLIDER: 5, STRING: 0 },
         makeRange: (a, b, step = 1) => Array.from({ length: Math.floor((b - a) / step) + 1 }, (_, i) => a + i * step),
         findByPropsLazy: () => ({ setLocalVolume: (id, volume) => writes.push([id, volume]) }),
+        findCssClassesLazy: () => ({ videoWrapper: 'video' }),
         MediaEngineStore: { isLocalMute: () => false, getLocalVolume: () => 100, isSelfMute: () => false },
         UserStore: { getCurrentUser: () => ({ id: 'self' }), getUser: id => ({ id }) },
         RelationshipStore: { isFriend: () => false },
@@ -59,13 +60,35 @@ function load(name, exports) {
     vm.runInContext(code, sandbox);
     return { api: sandbox.test, sandbox, writes };
 }
-const vu = load('VoiceVUMeters', 'readChannel, readLevels, newMeter, meters, VoiceMeter, createWebMeter, syncSelfInput, dropAll, getPan, smooth, MeterBar, tick, readNativeLevels, readStreamLevels, setStreamAmplitude, syncDesktopMeters, isAudioActive, audioActiveUsers, setLastScan: value => { lastScanAt = value; }');
+const vu = load('VoiceVUMeters', 'readChannel, readLevels, newMeter, meters, VoiceMeter, createWebMeter, syncSelfInput, dropAll, getPan, smooth, MeterBar, tick, readNativeLevels, readStreamLevels, setStreamAmplitude, syncDesktopMeters, isAudioActive, audioActiveUsers, advanceEnvelopes, setLastScan: value => { lastScanAt = value; }');
 function tone(amp = .3) { return Float32Array.from({ length: 2048 }, (_, i) => amp * Math.sin(i * .1)); }
 const sound = tone();
 const silence = new Float32Array(2048);
 function level(samples) { return vu.api.readChannel({ getFloatTimeDomainData: target => target.set(samples) }, new Float32Array(samples.length), -60); }
 check('Hard left has active left and zero right', () => { assert(level(sound).rms > .7); assert.equal(level(silence).rms, 0); });
 check('Hard right has zero left and active right', () => { assert.equal(level(silence).peak, 0); assert(level(sound).peak > .7); });
+check('Avatar motion follows volume with a 60 ms rise and a 200 ms return even with bars hidden', () => {
+    const meter = vu.api.newMeter(true);
+    vu.api.meters.set('alice', meter);
+    vu.api.settings.store.showBars = false;
+    vu.api.advanceEnvelopes(1000);
+    meter.amplitude = .07;
+    vu.api.advanceEnvelopes(1060);
+    assert(Math.abs(meter.avatar - .06 * (1 - Math.exp(-1))) < 1e-9);
+    meter.amplitude = 1;
+    vu.api.advanceEnvelopes(1300);
+    const peak = meter.avatar;
+    assert(peak > .11 && peak <= .12);
+    assert.equal(vu.api.VoiceMeter({ userId: 'alice' }).props.style.display, 'none');
+    meter.amplitude = 0;
+    vu.api.advanceEnvelopes(1500);
+    assert(Math.abs(meter.avatar - peak * Math.exp(-1)) < 1e-9);
+    vu.api.advanceEnvelopes(3000);
+    assert(meter.avatar < .0005);
+    assert.equal(meter.pulses.length, 0);
+    vu.api.settings.store.showBars = true;
+    vu.api.meters.clear();
+});
 check('Scalar levels resolve SSRC identity rather than numeric array keys', () => {
     vu.api.meters.set('bob', vu.api.newMeter(true));
     vu.api.readLevels({ getUserIdBySsrc: ssrc => ssrc === 42 ? 'bob' : null }, { rtp: { inbound: { '0': { type: 'audio', ssrc: 42, audioLevel: .4 } } } });

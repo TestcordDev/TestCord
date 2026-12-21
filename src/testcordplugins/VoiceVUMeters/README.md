@@ -22,6 +22,12 @@ To rebuild the helper, use an x64 MSVC C++20 toolchain and CMake. Configure with
 
 Floor sets the bottom of the meter scale. Show Peak holds each channel's peak for 1.5 seconds, then falls at 12 dB per second. Show Self controls the selected input meter. Two bars and the divider remain visible for mono participants. Show VU meters on chooses between voice profile tiles, screen share tiles, or both.
 
+Show Bars hides or shows the volume bars in both the channel list and call tiles without disabling audio measurement or speaking animation. Full Frame uses FullVCPFP's original contained image fit when quiet in both rounded and non rounded modes. Speaking grows the image toward covering the entire tile based on volume, then returns to that resting size. Bars are shown by default; full frame is off by default. Both settings apply immediately.
+
+Animate Avatars uses the gentler microphone driven resize, with a 12 percent limit, a quick 60 ms rise and a slower 200 ms return. Full Frame keeps its separate speaking response above the original FullVCPFP resting size. Speech accents launch thin outward outlines that fade once, without a repeating loop. These animations continue with the volume bars hidden and preserve FullVCPFP's styling. With Reduce Motion enabled, avatars still resize in the voice list and call tiles, but the rings stay hidden and cameras stay still.
+
+Include Camera applies the same microphone driven resize to camera frames, including Full Frame's sizing when enabled. It is off by default and does not resize screen shares, overlays or card controls.
+
 Screen share tiles meter the stream's own audio, never the streamer's microphone. Go live audio rides its own RTC connection that names the streamer, so the meter follows that connection: the streamer's soundshare on its outbound, a viewer's stream audio on its inbound. A stream without audio shows no meter, and unopened stream previews stay meter-free as before. Web clients have no per-stream audio data, so their screen share tiles stay meter-free.
 
 On 2026-10-01, two synthetic participants sent independently encoded, encrypted Opus packets through the actual installed native voice decoder in an isolated process. The left participant reached a left peak of 0.517 with a zero right peak. The right participant reached a right peak of 0.501 with a zero left peak. Connection-owned participant callbacks supplied 492 frames. This verifies the native decoder path, beyond injecting synthetic arrays into the meter.

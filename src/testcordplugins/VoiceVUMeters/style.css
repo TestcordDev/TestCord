@@ -1,3 +1,110 @@
 /* Tile meters are centered vertically (set inline by the component), which
    keeps them clear of the hover controls strip and the nameplate row, so no
    hover repositioning is needed. */
+
+.vc-voice-vu-avatar {
+    display: contents;
+}
+
+.vc-voice-vu-avatar > *,
+.vc-voice-vu-tile div[role="img"],
+.vc-voice-vu-camera [--videowrapper] {
+    scale: var(--vc-voice-vu-scale, 1);
+}
+
+.vc-voice-vu-camera.vc-voice-vu-full-frame [--videowrapper] {
+    scale: var(--vc-voice-vu-frame-scale, 1);
+}
+
+.vc-voice-vu-full-frame[data-selenium-video-tile] {
+    container-type: size;
+}
+
+.vc-voice-vu-full-frame[data-selenium-video-tile] div[role="img"] {
+    --vc-voice-vu-frame-size: calc(min(100cqw, 100cqh) + (max(100cqw, 100cqh) - min(100cqw, 100cqh)) * clamp(0, (var(--vc-voice-vu-frame-scale, 1) - 1) / 0.15, 1));
+
+    width: 100% !important; /* Overrides Discord's inline avatar width. */
+    height: 100% !important; /* Overrides Discord's inline avatar height. */
+    scale: 1;
+    border-radius: inherit;
+    background: center / contain no-repeat;
+    background-image: var(--full-res-avatar);
+    background-size: var(--vc-voice-vu-frame-size);
+}
+
+.vc-voice-vu-full-frame div[role="img"] > * {
+    display: none;
+}
+
+.vc-voice-vu-full-frame[data-selenium-video-tile] div[role="img"]::before {
+    background-size: var(--vc-voice-vu-frame-size);
+}
+
+.vc-voice-vu-tile[style*="--vc-pfp-avatar-mask"] div[role="img"] {
+    scale: 1;
+}
+
+.vc-voice-vu-tile[style*="--vc-pfp-avatar-mask"] div[role="img"]::before {
+    scale: var(--vc-voice-vu-scale, 1);
+}
+
+.vc-voice-vu-tile.vc-voice-vu-full-frame[style*="--vc-pfp-avatar-mask"] div[role="img"]::before {
+    scale: 1;
+    background-size: var(--vc-voice-vu-frame-size);
+    mask-size: var(--vc-voice-vu-frame-size) var(--vc-voice-vu-frame-size);
+}
+
+.vc-voice-vu-tile[data-selenium-video-tile] {
+    overflow: visible !important; /* FullVCPFP clips the tile root; its content stays clipped below. */
+}
+
+.vc-voice-vu-tile:not([style*="--vc-pfp-hide-bg"]) > :first-child {
+    overflow: hidden;
+    border-radius: inherit;
+}
+
+.vc-voice-vu-rings {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    pointer-events: none;
+    border-radius: inherit;
+    color: var(--status-speaking, var(--green-360));
+}
+
+.vc-voice-vu-ring {
+    position: absolute;
+    inset: 0;
+    outline: 1px solid currentcolor;
+    border-radius: inherit;
+    opacity: 0;
+    animation: vc-voice-vu-pulse 520ms cubic-bezier(0.2, 0.65, 0.35, 1) both;
+}
+
+@keyframes vc-voice-vu-pulse {
+    0% {
+        outline-offset: 0;
+        opacity: 0;
+    }
+
+    6% {
+        opacity: var(--vc-voice-vu-pulse-opacity);
+    }
+
+    100% {
+        outline-offset: var(--vc-voice-vu-pulse-travel);
+        opacity: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vc-voice-vu-camera [--videowrapper] {
+        --vc-voice-vu-frame-scale: 1;
+
+        scale: 1;
+    }
+
+    .vc-voice-vu-rings {
+        display: none;
+    }
+}

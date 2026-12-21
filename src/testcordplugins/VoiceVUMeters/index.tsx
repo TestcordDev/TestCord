@@ -11,15 +11,23 @@
  */
 
 import { definePluginSettings } from "@api/Settings";
+import { setStyleClassNames } from "@api/Styles";
 import ErrorBoundary from "@components/ErrorBoundary";
+import fullVcPfp from "@testcordplugins/RoundedVcPfp/full";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
+import { classes } from "@utils/misc";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
-import { MediaEngineStore, React, SelectedChannelStore, UserStore, VoiceStateStore } from "@webpack/common";
+import type { Participant } from "@vencord/discord-types";
+import { ParticipantType } from "@vencord/discord-types/enums";
+import { findCssClassesLazy } from "@webpack";
+import { ChannelRTCStore, ChannelStore, GuildMemberStore, MediaEngineStore, React, SelectedChannelStore, UserStore, useStateFromStores, VoiceStateStore } from "@webpack/common";
 
 import meterStyle from "./style.css?managed";
 
 const logger = new Logger("VoiceVUMeters");
+const tileClasses = findCssClassesLazy("tileChild", "videoWrapper");
+let cameraStylesReady = false;
 
 const POLL_MS = 100;
 // Subscriber sync is structural only (meters created or dropped, source and
@@ -105,9 +113,18 @@ interface ParticipantBridge {
     getParticipantStereoLevels(): { installed: boolean; connection: number; levels: NativeLevel[]; };
 }
 
+interface SpeechPulse {
+    at: number;
+    strength: number;
+}
+
 interface Meter {
     tap?: WebTap;
     amplitude: number;
+    avatar: number;
+    avatarAt: number;
+    pulseAt: number;
+    pulses: SpeechPulse[];
     native?: NativeLevel;
     nativeAvailable?: boolean;
     nativeMissAt?: number;
@@ -126,6 +143,7 @@ interface Meter {
 
 const meters = new Map<string, Meter>();
 const subscribers = new Set<() => void>();
+const avatarSubscribers = new Set<() => void>();
 // Remembered SSRC resolutions; getUserIdBySsrc can miss for a while in packed calls.
 const ssrcUserCache = new Map<number, string>();
 
@@ -172,7 +190,7 @@ const debugState = (globalThis as { __vumDebug?: Record<string, number>; }).__vu
 
 // The loop stays parked while nothing is mounted or the tab is hidden
 function ensureFrameLoop() {
-    if (frameId === undefined && meterDoms.size && meters.size && !document.hidden) {
+    if (frameId === undefined && (meterDoms.size || avatarSubscribers.size) && meters.size && !document.hidden) {
         frameId = requestAnimationFrame(frameTick);
     }
 }
@@ -229,6 +247,26 @@ function writeMeterDom(meter: Meter, dom: MeterDom) {
 }
 
 const settings = definePluginSettings({
+    animateAvatars: {
+        type: OptionType.BOOLEAN,
+        description: "Resize avatars with speaking volume. With Reduce Motion on, only avatars animate.",
+        default: true
+    },
+    showBars: {
+        type: OptionType.BOOLEAN,
+        description: "Show volume bars in the voice channel list and on call tiles.",
+        default: true
+    },
+    fullFrame: {
+        type: OptionType.BOOLEAN,
+        description: "Grow the avatar from its contained resting size toward filling the entire tile as speaking volume increases.",
+        default: false
+    },
+    includeCamera: {
+        type: OptionType.BOOLEAN,
+        description: "Include camera frames in the speaking resize animation. Screen shares are unaffected.",
+        default: false
+    },
     floorDb: {
         type: OptionType.SLIDER,
         description: "Bottom of the meter scale in dB. -60 matches SonoBus; raise it to make quiet talkers move the meter more.",
@@ -323,7 +361,7 @@ function isWebConnection(conn: VoiceConnection) {
 }
 
 function newMeter(mono: boolean, tap?: WebTap): Meter {
-    return { tap, amplitude: 0, mono, display: [0, 0], peak: [0, 0], peakAt: [0, 0], sampleAt: [0, 0] };
+    return { tap, amplitude: 0, avatar: 0, avatarAt: 0, pulseAt: 0, pulses: [], mono, display: [0, 0], peak: [0, 0], peakAt: [0, 0], sampleAt: [0, 0] };
 }
 
 function channelCount(output: AudioOutput) {
@@ -371,6 +409,7 @@ function dropMeter(userId: string) {
     if (!meter) return;
 
     meters.delete(userId);
+    for (const subscriber of avatarSubscribers) subscriber();
     if (!meter.tap) return;
 
     if (meter.ownsInput) {
@@ -733,7 +772,8 @@ function readChannel(analyser: AnalyserNode, buffer: Float32Array<ArrayBuffer>, 
         sum += value * value;
     }
 
-    return { rms: normalize(Math.sqrt(sum / buffer.length), floorDb), peak: normalize(peak, floorDb) };
+    const linear = Math.sqrt(sum / buffer.length);
+    return { rms: normalize(linear, floorDb), peak: normalize(peak, floorDb), linear };
 }
 
 function smooth(meter: Meter, channel: 0 | 1, rms: number, peak: number, now: number) {
@@ -811,16 +851,19 @@ function advanceEnvelopes(now: number) {
     const { floorDb } = settings.store;
     const perfNow = performance.now();
     for (const [userId, meter] of meters) {
+        let avatarLevel: number;
         if (meter.tap) {
             const muted = meter.ownsInput && MediaEngineStore.isSelfMute();
-            const left = muted ? { rms: 0, peak: 0 } : readChannel(meter.tap.left, meter.tap.bufLeft, floorDb);
+            const left = muted ? { rms: 0, peak: 0, linear: 0 } : readChannel(meter.tap.left, meter.tap.bufLeft, floorDb);
             const right = muted || meter.mono ? left : readChannel(meter.tap.right, meter.tap.bufRight, floorDb);
+            avatarLevel = Math.max(left.linear, right.linear);
 
             smooth(meter, 0, left.rms, left.peak, now);
             smooth(meter, 1, right.rms, right.peak, now);
             noteActive(meter, Math.max(left.rms, right.rms), now);
             if (meter.ownsInput) checkSelfMismatch(meter, muted === true, Math.max(left.rms, right.rms), now);
         } else if (meter.nativeAvailable && !meter.nativeGap) {
+            avatarLevel = Math.max(meter.native?.rmsLeft ?? 0, meter.native?.rmsRight ?? 0);
             const rmsLeft = normalize(meter.native?.rmsLeft ?? 0, floorDb);
             const rmsRight = normalize(meter.native?.rmsRight ?? 0, floorDb);
             smooth(meter, 0, rmsLeft, normalize(meter.native?.peakLeft ?? 0, floorDb), now);
@@ -828,6 +871,7 @@ function advanceEnvelopes(now: number) {
             noteActive(meter, Math.max(rmsLeft, rmsRight), now);
         } else {
             const heard = isHeard(userId);
+            avatarLevel = heard ? meter.amplitude : 0;
             let linear = meter.amplitude;
             // stats can miss a flagged speaker (unmapped SSRC), so synthesize a
             // nominal level to keep the meter and the speaking ring in agreement
@@ -846,17 +890,29 @@ function advanceEnvelopes(now: number) {
             smooth(meter, 0, value * panL, value * panL, now);
             smooth(meter, 1, value * panR, value * panR, now);
         }
+        const target = 0.12 * Math.sqrt(Math.max(0, Math.min(1, (avatarLevel - 0.01) / 0.24)));
+        const firstPulse = meter.pulses[0];
+        if (firstPulse && now - firstPulse.at >= 520) meter.pulses = meter.pulses.filter(pulse => now - pulse.at < 520);
+        if (target >= 0.02 && target - meter.avatar >= 0.012 && now - meter.pulseAt >= 180) {
+            meter.pulses = [...meter.pulses, { at: now, strength: target / 0.12 }];
+            meter.pulseAt = now;
+        }
+        const elapsed = Math.max(0, now - (meter.avatarAt || now));
+        const tau = target > meter.avatar ? 60 : 200;
+        meter.avatar = target + (meter.avatar - target) * Math.exp(-elapsed / tau);
+        meter.avatarAt = now;
     }
 }
 
 // Samples every level source, advances the envelopes and writes the bars
 function frameTick() {
     frameId = undefined;
-    if (!meterDoms.size || !meters.size || document.hidden) return;
+    if ((!meterDoms.size && !avatarSubscribers.size) || !meters.size || document.hidden) return;
 
     let writes = 0;
     try {
         advanceEnvelopes(Date.now());
+        for (const subscriber of avatarSubscribers) subscriber();
 
         for (const [userId, doms] of meterDoms) {
             const meter = meters.get(userId);
@@ -876,7 +932,7 @@ function frameTick() {
     debugState.meters = meters.size;
     debugState.frameAt = Date.now();
 
-    if (meterDoms.size && meters.size && !document.hidden) frameId = requestAnimationFrame(frameTick);
+    ensureFrameLoop();
 }
 
 // The self tap reads the OS device before Discord processing, so bleed that
@@ -1016,8 +1072,52 @@ function MeterBar({ width, value, peak, showPeak, fillRef, peakRef }: {
     );
 }
 
+const METER_SETTINGS = ["showPeak", "showBars"] as const;
+const TILE_SETTINGS = ["fullFrame", "includeCamera"] as const;
+const AVATAR_SETTINGS = ["animateAvatars"] as const;
+const NO_PULSES: readonly SpeechPulse[] = [];
+
+function subscribeAvatars(listener: () => void) {
+    avatarSubscribers.add(listener);
+    ensureFrameLoop();
+    return () => { avatarSubscribers.delete(listener); };
+}
+
+function useAvatarScale(userId?: string) {
+    const { animateAvatars } = settings.use(AVATAR_SETTINGS);
+    return React.useSyncExternalStore(subscribeAvatars, () => {
+        const meter = userId ? meters.get(userId) : undefined;
+        if (!animateAvatars || !meter) return 1;
+        return Math.round((1 + meter.avatar) * 1000) / 1000;
+    });
+}
+
+const AnimatedAvatar = ErrorBoundary.wrap(({ userId, children }: { userId: string; children: React.ReactNode; }) => (
+    <span className="vc-voice-vu-avatar" style={{ "--vc-voice-vu-scale": useAvatarScale(userId) } as React.CSSProperties}>
+        {children}
+    </span>
+), { noop: true });
+
+const SpeakingRings = ErrorBoundary.wrap(({ userId }: { userId?: string; }) => {
+    const { animateAvatars } = settings.use(AVATAR_SETTINGS);
+    const pulses = React.useSyncExternalStore(subscribeAvatars, () =>
+        animateAvatars && userId ? meters.get(userId)?.pulses ?? NO_PULSES : NO_PULSES
+    );
+    if (!pulses.length) return null;
+    return (
+        <div className="vc-voice-vu-rings" aria-hidden="true">
+            {pulses.map(pulse => (
+                <div key={pulse.at} className="vc-voice-vu-ring" style={{
+                    "--vc-voice-vu-pulse-travel": `${6 + 12 * pulse.strength}px`,
+                    "--vc-voice-vu-pulse-opacity": 0.18 + 0.22 * pulse.strength
+                } as React.CSSProperties} />
+            ))}
+        </div>
+    );
+}, { noop: true });
+
 const VoiceMeter = ErrorBoundary.wrap(({ userId, height = BAR_HEIGHT, width = BAR_WIDTH, style }: { userId: string; height?: number | string; width?: number; style?: React.CSSProperties; }) => {
-    settings.use(["showPeak"]);
+    const { showBars } = settings.use(METER_SETTINGS);
     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
     const lastKey = React.useRef("");
 
@@ -1109,7 +1209,7 @@ const VoiceMeter = ErrorBoundary.wrap(({ userId, height = BAR_HEIGHT, width = BA
             : "Left | Right after your local pan. Discord Desktop reports one level per participant, so both bars carry it.";
 
     return (
-        <div ref={attachRoot} style={{ display: "flex", alignItems: "stretch", height, ...style }} data-vu-meter={measured ? "lr" : "level"} title={title}>
+        <div ref={attachRoot} style={{ display: showBars ? "flex" : "none", alignItems: "stretch", height, ...style }} data-vu-meter={measured ? "lr" : "level"} title={title}>
             <MeterBar width={width} fillRef={fillRefs[0]} peakRef={peakRefs[0]} showPeak={showPeak} />
             <div style={{ width: gap, display: "flex", alignItems: "stretch", justifyContent: "center" }}>
                 <div style={{ width: 1, background: "rgba(235,235,235,0.6)", borderRadius: 1 }} />
@@ -1142,6 +1242,19 @@ function fiberIsStreamTile(tile: HTMLElement): boolean {
     }
     // Older builds without a participant object: fall back to the stream id
     return sawStreamId;
+}
+
+function getTileParticipant(children: React.ReactNode): Participant | undefined {
+    if (Array.isArray(children)) {
+        for (const child of children) {
+            const participant = getTileParticipant(child);
+            if (participant) return participant;
+        }
+        return undefined;
+    }
+    if (!children || typeof children !== "object" || !("props" in children)) return undefined;
+    const { props } = children as React.ReactElement<{ participant?: Participant; children?: React.ReactNode; }>;
+    return props.participant ?? getTileParticipant(props.children);
 }
 
 function TileMeter({ userId }: { userId?: string; }) {
@@ -1263,6 +1376,20 @@ export default definePlugin({
 
     patches: [
         {
+            find: "VOICE_PANEL}}",
+            replacement: {
+                match: /(?<=:null,)\(\i=\i\(\)\(\i\.\i,\{.{0,500}?style:\i\}\)\)(?=,\(\i=\(0,\i\.jsxs\))/,
+                replace: "$self.renderAvatar(arguments[0].user.id,$&)"
+            }
+        },
+        {
+            find: "data-selenium-video-tile",
+            replacement: {
+                match: /function\((\i)\)\{/,
+                replace: "$&$1=$self.useTileProps($1);"
+            }
+        },
+        {
             // Voice channel list row: the meter goes last, after the mute/deafen icons, so every bar lines up.
             find: "VOICE_PANEL}}",
             replacement: {
@@ -1293,7 +1420,41 @@ export default definePlugin({
     },
 
     renderTileMeter(userId?: string) {
-        return <TileMeter userId={userId} />;
+        return <><TileMeter userId={userId} /><SpeakingRings userId={userId} /></>;
+    },
+
+    renderAvatar(userId: string, children: React.ReactNode) {
+        return <AnimatedAvatar userId={userId}>{children}</AnimatedAvatar>;
+    },
+
+    useTileProps(props: { participantUserId?: string; className?: string; style?: React.CSSProperties; children?: React.ReactNode; }) {
+        const { fullFrame, includeCamera } = settings.use(TILE_SETTINGS);
+        const participant = getTileParticipant(props.children);
+        const camera = includeCamera && participant?.type === ParticipantType.USER && participant.streamId != null;
+        React.useEffect(() => {
+            if (camera && !cameraStylesReady) {
+                setStyleClassNames(meterStyle, { videowrapper: tileClasses.videoWrapper });
+                cameraStylesReady = true;
+            }
+        }, [camera]);
+        const scale = useAvatarScale(props.participantUserId);
+        const avatar = useStateFromStores(
+            [UserStore, VoiceStateStore, ChannelStore, ChannelRTCStore, GuildMemberStore],
+            () => fullFrame ? fullVcPfp.getVoiceBackgroundStyles(props)?.["--full-res-avatar"] : undefined,
+            [fullFrame, props.participantUserId, props.className]
+        );
+        return {
+            ...props,
+            className: classes(props.className, "vc-voice-vu-tile", fullFrame && avatar ? "vc-voice-vu-full-frame" : undefined, camera ? "vc-voice-vu-camera" : undefined),
+            style: {
+                ...props.style,
+                "--vc-voice-vu-scale": scale,
+                ...(avatar ? {
+                    "--full-res-avatar": avatar,
+                    "--vc-voice-vu-frame-scale": 1 + 0.15 * Math.min(1, (scale - 1) / 0.12)
+                } : {})
+            }
+        };
     },
 
     start() {
@@ -1306,6 +1467,7 @@ export default definePlugin({
     },
 
     stop() {
+        cameraStylesReady = false;
         document.removeEventListener("visibilitychange", onVisibilityChange);
 
         if (intervalId !== undefined) {

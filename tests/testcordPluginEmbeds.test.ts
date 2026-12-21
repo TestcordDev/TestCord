@@ -35,7 +35,10 @@ for (const [prefix, name, folder] of [
         assert.equal(aliasMatch[1], prefix);
         assert.equal(aliasMatch[2], name);
 
-        const content = `[${name}](<${getRepoSourceUrl(folder)}>)`;
+        const url = `https://github.com/TestcordDev/TestCord/tree/main/${folder}`;
+        assert.equal(getRepoSourceUrl(folder), url);
+        assert.equal(getRepoSourceUrl(folder, "https://git.testcord.dev/testcord.git"), url);
+        const content = `[${name}](<${url}>)`;
         assert.ok(marker.test(content), "The accessory must recognize the generated source URL");
         const linkMatch = readPattern("PLUGIN_LINK_PATTERN").exec(content);
         assert.ok(linkMatch, "The card renderer must recognize the generated source URL");
