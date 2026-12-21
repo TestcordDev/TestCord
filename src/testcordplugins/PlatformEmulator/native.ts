@@ -348,10 +348,6 @@ export async function validateAndSaveToken(
         scopes: validation.scopes,
     });
 
-    if (activePlatform === platform) {
-        startSidecarForPlatform(platform);
-    }
-
     return validation;
 }
 
@@ -384,9 +380,6 @@ export async function loginForPlatform(
             username: result.username ?? null,
             globalName: result.globalName ?? null,
         });
-        if (activePlatform === platform) {
-            startSidecarForPlatform(platform);
-        }
     }
 
     // Never return the raw token back to the renderer process.
@@ -428,9 +421,6 @@ export async function submitPlatformMfa(
             username: result.username ?? null,
             globalName: result.globalName ?? null,
         });
-        if (activePlatform === platform) {
-            startSidecarForPlatform(platform);
-        }
     }
 
     const { token: _stripped, ...safeResult } = result;

@@ -34,7 +34,6 @@ import {
     type DesktopPlatform,
     isSidecarPlatform,
     type MainClientPlatform,
-    MOBILE_SIDECAR_PLATFORMS,
     normalizePlatformKey,
     PLATFORM_INFOS,
     type PlatformKey,
@@ -161,7 +160,7 @@ function applySidecarStatusToMobileIdle(status: SidecarStatusSnapshot | null | u
         status
         && status.state === "connected"
         && status.platform
-        && MOBILE_SIDECAR_PLATFORMS.has(status.platform)
+        && SIDECAR_PROFILES[status.platform]?.requiresDesktopIdleForIcon
     );
     if (nextLive !== mobileSidecarLive || (forceRefresh && nextLive)) {
         mobileSidecarLive = nextLive;

@@ -888,6 +888,7 @@ test("native.ts encrypts vaulted tokens, keeps main Electron 100% Native for ALL
         const profilesMod = loadTsModule("./profiles.ts");
 
         let headerListener: ((details: any, cb: (res: any) => void) => void) | null = null;
+        let sidecarStartCount = 0;
         const mod = { exports: {} as any };
 
         const req = (id: string) => {
@@ -907,7 +908,7 @@ test("native.ts encrypts vaulted tokens, keeps main Electron 100% Native for ALL
                     SidecarGatewayClient: class {
                         private readonly p: string;
                         constructor(cfg: any) { this.p = cfg.platform; }
-                        start() {}
+                        start() { sidecarStartCount += 1; }
                         stop() {}
                         updatePresence() {}
                         getStatus() {
@@ -979,9 +980,13 @@ test("native.ts encrypts vaulted tokens, keeps main Electron 100% Native for ALL
         const nativeMod = mod.exports;
         const rawElectronUa = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) discord/0.0.85 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36";
 
-        // Save & validate an Android sidecar token.
+        // Save & validate an Android sidecar token (must NOT double-connect before connectSidecar is invoked).
         const valRes = await nativeMod.validateAndSaveToken({}, "android", "super_secret_mobile_token");
         assert.equal(valRes.ok, true);
+        assert.equal(sidecarStartCount, 0, "validateAndSaveToken must not open a duplicate socket before connectSidecar");
+
+        nativeMod.connectSidecar({}, "android", { status: "online", since: 0, activities: [], afk: false });
+        assert.equal(sidecarStartCount, 1, "connectSidecar must open exactly one sidecar socket");
 
         // Disk file MUST be encrypted (never contain plaintext token).
         const vaultDisk = readFileSync(join(tmpDir, "platform-emulator-vault.json"), "utf8");
@@ -995,8 +1000,8 @@ test("native.ts encrypts vaulted tokens, keeps main Electron 100% Native for ALL
         assert.equal("token" in summary[0], false);
         assert.equal("ciphertext" in summary[0], false);
 
-        // ALL sidecar platforms (android, web, vr) MUST leave main Electron headers 100% Native!
-        for (const sidecar of ["android", "web", "vr"]) {
+        // ALL 6 sidecar platforms MUST leave main Electron headers 100% Native!
+        for (const sidecar of ["web", "android", "mobile", "vr", "xbox", "playstation"]) {
             nativeMod.syncActivePlatform({}, sidecar);
             let outHeaders: Record<string, string> = {};
             headerListener!(
@@ -1006,21 +1011,309 @@ test("native.ts encrypts vaulted tokens, keeps main Electron 100% Native for ALL
             assert.equal(outHeaders["User-Agent"], rawElectronUa, `${sidecar} must keep main Electron UA untouched`);
         }
 
-        // Desktop-to-Desktop (windows from linux) rewrites main Electron headers cleanly.
+        // Desktop-to-Desktop (windows from linux) rewrites main Electron headers cleanly and strips Sec-CH-UA-Platform-Version.
         nativeMod.syncActivePlatform({}, "windows");
         let winHeaders: Record<string, string> = {};
         headerListener!(
-            { url: "https://discord.com/api/v9/users/@me", requestHeaders: { "User-Agent": rawElectronUa } },
+            {
+                url: "https://discord.com/api/v9/users/@me",
+                requestHeaders: {
+                    "User-Agent": rawElectronUa,
+                    "Sec-CH-UA-Platform": '"Linux"',
+                    "Sec-CH-UA-Platform-Version": '"6.8.0"',
+                },
+            },
             res => { winHeaders = res.requestHeaders; }
         );
         assert.match(winHeaders["User-Agent"], /Windows NT 10\.0; Win64; x64/);
         assert.match(winHeaders["User-Agent"], /discord\/1\.0\.9274/);
         assert.equal(winHeaders["Sec-CH-UA-Platform"], '"Windows"');
+        assert.equal(winHeaders["Sec-CH-UA-Platform-Version"], undefined);
 
         // Clearing Android token removes it cleanly.
         nativeMod.clearPlatformToken({}, "android");
         assert.equal(nativeMod.getVaultSummary({}).length, 0);
     } finally {
         rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+// --- Exhaustive All-9-Platform Matrix Tests ---
+
+test("All 6 Desktop-to-Desktop cross-OS pairs produce coherent properties and HTTP headers", () => {
+    const hostSamples = {
+        windows: {
+            props: {
+                os: "Windows",
+                os_version: "10.0.26300",
+                os_sdk_version: "26300",
+                os_build_revision: "9974",
+                os_version_is_release: true,
+                native_build_number: 101645,
+                browser: "Discord Client",
+                client_version: "1.0.9274",
+                client_build_number: 697750,
+                browser_user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) discord/1.0.9274 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36",
+            },
+            platformHint: '"Windows"',
+        },
+        linux: {
+            props: {
+                os: "Linux",
+                os_version: "6.8.0",
+                distro: "Arch Linux",
+                window_manager: "Hyprland,unknown",
+                runtime_environment: "native",
+                display_server: "wayland",
+                native_build_number: null,
+                browser: "Discord Client",
+                client_version: "0.0.85",
+                client_build_number: 697750,
+                browser_user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) discord/0.0.85 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36",
+            },
+            platformHint: '"Linux"',
+        },
+        macos: {
+            props: {
+                os: "Mac OS X",
+                os_version: "24.2.0",
+                os_sdk_version: "24",
+                native_build_number: null,
+                browser: "Discord Client",
+                client_version: "0.0.340",
+                client_build_number: 697750,
+                browser_user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) discord/0.0.340 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36",
+            },
+            platformHint: '"macOS"',
+        },
+    } as const;
+
+    const expected = {
+        windows: { os: "Windows", osToken: /Windows NT 10\.0; Win64; x64/, ver: /discord\/1\.0\.9274/, hint: '"Windows"' },
+        linux: { os: "Linux", osToken: /X11; Linux x86_64/, ver: /discord\/0\.0\.85/, hint: '"Linux"' },
+        macos: { os: "Mac OS X", osToken: /Macintosh; Intel Mac OS X 10_15_7/, ver: /discord\/0\.0\.340/, hint: '"macOS"' },
+    } as const;
+
+    const desktopOsList = ["windows", "linux", "macos"] as const;
+    for (const host of desktopOsList) {
+        for (const target of desktopOsList) {
+            if (host === target) continue;
+            const out = applyPlatformProperties(hostSamples[host].props, { platform: target, hostPlatform: host });
+            assert.equal(out.browser, "Discord Client", `${host}->${target} must preserve Discord Client`);
+            assert.equal(out.os, expected[target].os, `${host}->${target} os`);
+            assert.match(out.browser_user_agent, expected[target].osToken, `${host}->${target} UA OS token`);
+            assert.match(out.browser_user_agent, expected[target].ver, `${host}->${target} UA client version`);
+
+            if (target === "linux") {
+                assert.equal(out.os_sdk_version, undefined);
+                assert.equal(out.os_build_revision, undefined);
+                assert.equal(out.os_version_is_release, undefined);
+                assert.equal(out.native_build_number, null);
+                assert.ok(out.distro);
+            } else if (target === "macos") {
+                assert.equal(out.distro, undefined);
+                assert.equal(out.display_server, undefined);
+                assert.equal(out.os_build_revision, undefined);
+                assert.equal(out.os_version_is_release, undefined);
+                assert.equal(out.os_sdk_version, "24");
+                assert.equal(out.native_build_number, null);
+            } else {
+                assert.equal(out.distro, undefined);
+                assert.equal(out.display_server, undefined);
+                assert.equal(out.os_sdk_version, "22631");
+                assert.equal(out.os_version_is_release, true);
+                assert.equal(out.os_build_revision, "4317");
+            }
+
+            const hdrs = applySpoofedRequestHeaders(
+                {
+                    "User-Agent": hostSamples[host].props.browser_user_agent,
+                    "Sec-CH-UA-Platform": hostSamples[host].platformHint,
+                    "Sec-CH-UA-Platform-Version": '"15.0.0"',
+                },
+                target,
+                host
+            );
+            assert.match(hdrs["User-Agent"], expected[target].osToken);
+            assert.match(hdrs["User-Agent"], expected[target].ver);
+            assert.equal(hdrs["Sec-CH-UA-Platform"], expected[target].hint);
+            assert.equal(hdrs["Sec-CH-UA-Platform-Version"], undefined);
+        }
+    }
+});
+
+test("All 6 sidecar platforms (web, android, mobile/iOS, vr, xbox, playstation) complete Gateway IDENTIFY with authentic headers & auto-idle matrix", async () => {
+    const cases: Array<{
+        platform: "web" | "android" | "mobile" | "vr" | "xbox" | "playstation";
+        tokenType: "user" | "bearer";
+        expectOrigin: string | undefined;
+        expectUa: RegExp;
+        expectOs: string;
+        expectBrowser: string;
+        expectBuild: number;
+        expectDesktopAutoIdle: boolean;
+    }> = [
+        {
+            platform: "web",
+            tokenType: "user",
+            expectOrigin: "https://discord.com",
+            expectUa: /Chrome\/134\.0\.0\.0/,
+            expectOs: "Windows",
+            expectBrowser: "Chrome",
+            expectBuild: 699679,
+            expectDesktopAutoIdle: false,
+        },
+        {
+            platform: "android",
+            tokenType: "user",
+            expectOrigin: undefined,
+            expectUa: /^Discord-Android\/359020;RNA$/,
+            expectOs: "Android",
+            expectBrowser: "Discord Android",
+            expectBuild: 359020,
+            expectDesktopAutoIdle: true,
+        },
+        {
+            platform: "mobile",
+            tokenType: "user",
+            expectOrigin: undefined,
+            expectUa: /^Discord\/96963 CFNetwork\/1568\.300\.101 Darwin\/24\.2\.0$/,
+            expectOs: "iOS",
+            expectBrowser: "Discord iOS",
+            expectBuild: 96963,
+            expectDesktopAutoIdle: true,
+        },
+        {
+            platform: "vr",
+            tokenType: "user",
+            expectOrigin: undefined,
+            expectUa: /^Discord-Android\/359020;RNA$/,
+            expectOs: "Android",
+            expectBrowser: "Discord VR",
+            expectBuild: 359020,
+            expectDesktopAutoIdle: false,
+        },
+        {
+            platform: "xbox",
+            tokenType: "bearer",
+            expectOrigin: undefined,
+            expectUa: /^Discord Embedded\/0\.0\.8$/,
+            expectOs: "Xbox",
+            expectBrowser: "Discord Embedded",
+            expectBuild: 4440,
+            expectDesktopAutoIdle: false,
+        },
+        {
+            platform: "playstation",
+            tokenType: "bearer",
+            expectOrigin: undefined,
+            expectUa: /^Discord Embedded\/0\.0\.8$/,
+            expectOs: "Playstation",
+            expectBrowser: "Discord Embedded",
+            expectBuild: 4440,
+            expectDesktopAutoIdle: false,
+        },
+    ];
+
+    for (const tc of cases) {
+        const receivedHeaders: Record<string, string> = {};
+        let identifyPayload: any = null;
+
+        const server = net.createServer(sock => {
+            let upgraded = false;
+            let rawBuf = Buffer.alloc(0);
+            const frameParser = new WsFrameParser();
+
+            sock.on("data", rawChunk => {
+                const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+                if (!upgraded) {
+                    rawBuf = Buffer.concat([rawBuf, chunk]);
+                    const end = rawBuf.indexOf("\r\n\r\n");
+                    if (end === -1) return;
+                    const lines = rawBuf.subarray(0, end).toString("latin1").split("\r\n");
+                    for (let i = 1; i < lines.length; i++) {
+                        const idx = lines[i].indexOf(":");
+                        if (idx === -1) continue;
+                        receivedHeaders[lines[i].slice(0, idx).trim().toLowerCase()] = lines[i].slice(idx + 1).trim();
+                    }
+                    const accept = createHash("sha1")
+                        .update(receivedHeaders["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+                        .digest("base64");
+                    sock.write(
+                        "HTTP/1.1 101 Switching Protocols\r\n"
+                        + "Upgrade: websocket\r\n"
+                        + "Connection: Upgrade\r\n"
+                        + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+                    );
+                    upgraded = true;
+                    sock.write(encodeServerFrame(0x01, Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 60_000 } }))));
+                    return;
+                }
+
+                for (const msg of frameParser.push(chunk)) {
+                    if (msg.opcode === 0x01) {
+                        const parsed = JSON.parse(msg.payload.toString("utf8"));
+                        if (parsed.op === 2) {
+                            identifyPayload = parsed;
+                            sock.write(encodeServerFrame(0x01, Buffer.from(JSON.stringify({
+                                op: 0,
+                                s: 1,
+                                t: "READY",
+                                d: { session_id: `sess_${tc.platform}`, user: { id: "100", username: `u_${tc.platform}` } },
+                            }))));
+                        }
+                    }
+                }
+            });
+        });
+
+        await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()));
+        const { port } = server.address() as net.AddressInfo;
+
+        try {
+            let resolveReady!: () => void;
+            const readyPromise = new Promise<void>(r => { resolveReady = r; });
+
+            const client = new SidecarGatewayClient({
+                platform: tc.platform,
+                token: `tok_${tc.platform}`,
+                tokenType: tc.tokenType,
+                gatewayUrl: `ws://127.0.0.1:${port}/?v=9&encoding=json&compress=zlib-stream`,
+                onStatusChange: st => {
+                    if (st.state === "connected") resolveReady();
+                },
+            });
+
+            client.start();
+            await readyPromise;
+
+            assert.equal(receivedHeaders.origin, tc.expectOrigin, `${tc.platform} Upgrade Origin`);
+            assert.match(receivedHeaders["user-agent"] ?? "", tc.expectUa, `${tc.platform} Upgrade UA`);
+            assert.ok(identifyPayload, `${tc.platform} IDENTIFY received`);
+            assert.equal(
+                identifyPayload.d.token,
+                tc.tokenType === "bearer" ? `Bearer tok_${tc.platform}` : `tok_${tc.platform}`,
+                `${tc.platform} IDENTIFY token format`
+            );
+            assert.equal(identifyPayload.d.properties.os, tc.expectOs, `${tc.platform} IDENTIFY os`);
+            assert.equal(identifyPayload.d.properties.browser, tc.expectBrowser, `${tc.platform} IDENTIFY browser`);
+            assert.equal(identifyPayload.d.properties.client_build_number, tc.expectBuild, `${tc.platform} IDENTIFY build`);
+            assert.equal(identifyPayload.d.intents, undefined, `${tc.platform} must never send bot intents`);
+
+            // Verify renderer auto-idle matrix matches SIDECAR_PROFILES[platform].requiresDesktopIdleForIcon.
+            const { plugin, fakeGatewaySocket } = loadPlugin({ plateforme: tc.platform, platform: "Win32" });
+            plugin.start();
+            fakeGatewaySocket.presenceUpdate("online", 0, [], false);
+            plugin.applySidecarStatus(client.getStatus());
+            assert.equal(
+                fakeGatewaySocket.sentWirePresences.at(-1)?.status,
+                tc.expectDesktopAutoIdle ? "idle" : "online",
+                `${tc.platform} Desktop wire status`
+            );
+            plugin.stop();
+            client.stop();
+        } finally {
+            await new Promise<void>(resolve => server.close(() => resolve()));
+        }
     }
 });

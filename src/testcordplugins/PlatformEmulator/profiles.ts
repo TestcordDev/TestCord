@@ -202,7 +202,7 @@ export const SIDECAR_PROFILES: Record<SidecarPlatform, SidecarProfileSpec> = {
     mobile: {
         platform: "mobile",
         label: "iOS (iPhone)",
-        userAgent: `Discord-iOS/${ANDROID_VERSION_CODE};RNA`,
+        userAgent: `Discord/${IOS_BUILD_NUMBER} CFNetwork/1568.300.101 Darwin/24.2.0`,
         supportsPasswordLogin: true,
         requiresDesktopIdleForIcon: true,
         isConsole: false,
@@ -213,7 +213,7 @@ export const SIDECAR_PROFILES: Record<SidecarPlatform, SidecarProfileSpec> = {
             system_locale: "en-US",
             has_client_mods: false,
             client_version: IOS_CLIENT_VERSION,
-            release_channel: "appleRelease",
+            release_channel: "stable",
             device_vendor_id: ids.deviceVendorId,
             design_id: 2,
             browser_user_agent: "",
@@ -572,6 +572,7 @@ export function applySpoofedRequestHeaders(
     headers["User-Agent"] = spoofedUa;
 
     deleteHeaderCaseInsensitive(headers, "Sec-CH-UA-Platform");
+    deleteHeaderCaseInsensitive(headers, "Sec-CH-UA-Platform-Version");
     deleteHeaderCaseInsensitive(headers, "Sec-CH-UA-Mobile");
     headers["Sec-CH-UA-Platform"] = getClientHintPlatform(mainPlatform);
     headers["Sec-CH-UA-Mobile"] = "?0";
