@@ -9,7 +9,7 @@ import { definePluginSettings } from "@api/Settings";
 import { Notice } from "@components/Notice";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
-import definePlugin, { OptionType, StartAt } from "@utils/types";
+import definePlugin, { OptionType, type PluginNative, StartAt } from "@utils/types";
 import { showToast, Toasts } from "@webpack/common";
 
 import {
@@ -17,16 +17,34 @@ import {
     deriveDeterministicUuid,
     DESKTOP_PLATFORMS,
     type DesktopPlatform,
+    generateMobileLaunchSignature,
+    MOBILE_RNA_PLATFORMS,
     normalizePlatformKey,
     PLATFORM_INFOS,
     type PlatformKey,
+    shouldAvoidNativeZstd,
+    shouldUseJsonGatewayEncoding,
+    usesSuperPropertiesSync,
 } from "./profiles";
 
 const logger = new Logger("PlatformEmulator");
 const VENDOR_ID_STORAGE_KEY = "PlatformEmulator_vendor_id";
 
+const Native = (typeof IS_DISCORD_DESKTOP !== "undefined" && IS_DISCORD_DESKTOP && typeof VencordNative !== "undefined")
+    ? (VencordNative.pluginHelpers?.PlatformEmulator as PluginNative<typeof import("./native")> | undefined)
+    : undefined;
+
 let fastConnectTrapInstalled = false;
 let cachedVendorId: string | null = null;
+
+interface BootSnapshot {
+    platform: PlatformKey;
+    aggressiveSpoofing: boolean;
+    aggressiveLevel: string;
+    mobileLaunchSignature: string;
+}
+
+let bootSnapshot: BootSnapshot | null = null;
 
 function detectHostPlatform(): DesktopPlatform | "web" {
     if (typeof IS_WEB !== "undefined" && IS_WEB) return "web";
@@ -79,9 +97,9 @@ const settings = definePluginSettings({
             { label: "Web (Chrome)", value: "web" },
             { label: "Android (Mobile — Higher Risk)", value: "android" },
             { label: "iOS / iPhone (Mobile — Higher Risk)", value: "mobile" },
-            { label: "Xbox (Console — High Risk)", value: "xbox" },
-            { label: "PlayStation (Console — High Risk)", value: "playstation" },
-            { label: "VR Headset (High Risk)", value: "vr" }
+            { label: "Xbox (Console — Embedded Gateway)", value: "xbox" },
+            { label: "PlayStation (Console — Embedded Gateway)", value: "playstation" },
+            { label: "VR Headset (Meta Quest — Higher Risk)", value: "vr" }
         ],
     },
     aggressiveSpoofing: {
@@ -103,29 +121,53 @@ const settings = definePluginSettings({
     },
 });
 
-let bootPlatformSnapshot: PlatformKey | null = null;
-
 function getSelectedPlatform(): PlatformKey {
     return normalizePlatformKey(settings.store.plateforme);
 }
 
-function getEffectivePlatform(): PlatformKey {
-    // Lock the active profile to the startup selection so changing settings
-    // before restarting cannot desync IDENTIFY, X-Super-Properties, and native headers.
-    if (bootPlatformSnapshot === null) {
-        bootPlatformSnapshot = getSelectedPlatform();
-    }
-    return bootPlatformSnapshot;
+function captureBootSnapshot(): BootSnapshot {
+    // Lock all startup settings so changing options before restarting cannot
+    // desync IDENTIFY, X-Super-Properties, Gateway encoding, and native headers.
+    bootSnapshot = {
+        platform: getSelectedPlatform(),
+        aggressiveSpoofing: Boolean(settings.store.aggressiveSpoofing),
+        aggressiveLevel: String(settings.store.aggressiveLevel ?? "medium"),
+        mobileLaunchSignature: generateMobileLaunchSignature(),
+    };
+    return bootSnapshot;
 }
 
-function isSpoofingActive(): boolean {
-    const selected = getEffectivePlatform();
-    if (selected === "native") return false;
+function getBootSnapshot(): BootSnapshot {
+    return bootSnapshot ?? captureBootSnapshot();
+}
+
+function getEffectivePlatform(): PlatformKey {
+    return getBootSnapshot().platform;
+}
+
+function isPlatformActiveForState(platform: PlatformKey, aggressiveSpoofing: boolean): boolean {
+    if (platform === "native") return false;
     const host = detectHostPlatform();
-    if (selected === host && !(settings.store.aggressiveSpoofing && DESKTOP_PLATFORMS.has(selected))) {
+    if (platform === host && !(aggressiveSpoofing && DESKTOP_PLATFORMS.has(platform))) {
         return false;
     }
     return true;
+}
+
+function isSpoofingActive(): boolean {
+    const snap = getBootSnapshot();
+    return isPlatformActiveForState(snap.platform, snap.aggressiveSpoofing);
+}
+
+function shouldPatchSuperProperties(): boolean {
+    if (!isSpoofingActive()) return false;
+    return usesSuperPropertiesSync(getEffectivePlatform());
+}
+
+function syncNativeHeaderProfile(platform: PlatformKey): void {
+    try {
+        void Native?.syncActivePlatform?.(platform);
+    } catch { /* ignore */ }
 }
 
 function neutralizeFastConnectSocket(fastConnect: { ws?: Record<string, any>; } | null | undefined): void {
@@ -195,22 +237,33 @@ function uninstallFastConnectGuard(target: Record<string, any> | undefined = typ
 
 function buildCoherentProperties(baseProperties: Record<string, any> = {}): Record<string, any> {
     if (!isSpoofingActive()) return baseProperties;
-    const platform = getEffectivePlatform();
+    const snap = getBootSnapshot();
+    const { platform } = snap;
     if (platform === "native") return baseProperties;
 
     const hostPlatform = detectHostPlatform();
-    const vendorId = platform === "android" || platform === "mobile"
-        ? getOrCreateVendorId(baseProperties)
-        : undefined;
+    const isMobileRna = MOBILE_RNA_PLATFORMS.has(platform);
+    const vendorId = isMobileRna ? getOrCreateVendorId(baseProperties) : undefined;
 
     return applyPlatformProperties(baseProperties, {
         platform,
         hostPlatform,
-        aggressiveSpoofing: settings.store.aggressiveSpoofing,
-        aggressiveLevel: settings.store.aggressiveLevel,
+        aggressiveSpoofing: snap.aggressiveSpoofing,
+        aggressiveLevel: snap.aggressiveLevel,
         currentUa: typeof navigator !== "undefined" ? navigator.userAgent : undefined,
         vendorId,
+        mobileLaunchSignature: isMobileRna ? snap.mobileLaunchSignature : undefined,
     });
+}
+
+function formatPlatformSummary(platform: PlatformKey, aggressiveSpoofing: boolean, aggressiveLevel: string): string {
+    if (platform === "native") return "Native";
+    const info = PLATFORM_INFOS[platform];
+    const base = info.os ? `${info.os} (${info.browser})` : `${info.label} (${info.browser})`;
+    const aggressive = aggressiveSpoofing && DESKTOP_PLATFORMS.has(platform)
+        ? ` | Aggressive: ${aggressiveLevel}`
+        : "";
+    return `${base}${aggressive}`;
 }
 
 export default definePlugin({
@@ -223,16 +276,16 @@ export default definePlugin({
     settings,
     settingsAboutComponent: () => (
         <Notice.Warning>
-            PlatformEmulator keeps REST X-Super-Properties, HTTP User-Agent/Client Hints (on Desktop), and Gateway IDENTIFY synchronized across every platform option. Desktop-to-Desktop spoofing is safest; non-desktop spoofing (Mobile, Console, VR, Web) still carries non-zero risk because Discord Desktop&apos;s Gateway capabilities and TLS fingerprint still differ from native mobile/console/VR apps.
+            PlatformEmulator aligns Gateway IDENTIFY, Gateway wire encoding, REST X-Super-Properties (where applicable), and scoped HTTP/WebSocket headers. Desktop-to-Desktop and Web are safest. Xbox and PlayStation isolate an authentic Discord Embedded Gateway session while keeping REST native Desktop to avoid outdated-build breakage. Mobile and VR still carry non-zero risk because Electron&apos;s TLS fingerprint and Gateway capabilities still differ from native apps.
         </Notice.Warning>
     ),
     patches: [
         {
             find: "getSuperPropertiesBase64:",
-            predicate: () => isSpoofingActive(),
+            predicate: () => shouldPatchSuperProperties(),
             replacement: {
                 // Keep REST X-Super-Properties and Gateway handleIdentify() synchronized
-                // across ALL active spoofed platforms so REST and Gateway never contradict.
+                // for Desktop, Web, Mobile, and VR profiles (skipped for Embedded consoles).
                 match: /function (\i)\((\i)\)\{(\i)=(\i)\((\i)=\{\.\.\.\5,\.\.\.\2\}\)\}/,
                 replace: "function $1($2){$3=$4($5=$self.applySuperProperties({...$5,...$2}))}"
             }
@@ -252,6 +305,18 @@ export default definePlugin({
                     match: /(?<="\[IDENTIFY\]"\);let \i=\{.{0,100}?\bproperties:)\i(?=[,}])/,
                     replace: "$self.buildIdentifyProperties($&)"
                 },
+                {
+                    // Force JSON Gateway encoding (instead of Desktop-only ETF) for Web, Mobile,
+                    // Console, and VR profiles so the WebSocket URL/wire format matches the spoof.
+                    match: /let (\i)=void 0!==(\i)\?\2:(\i);(\i\.\i\.isDiscordGatewayPlaintextSet\(\))&&\(\1=\3\)/,
+                    replace: "let $1=void 0!==$2?$2:$3;($4||$self.shouldUseJsonGatewayEncoding())&&($1=$3)"
+                },
+                {
+                    // Disable Desktop native discord_zstd on Web and Console Embedded profiles
+                    // so Discord falls through cleanly to zlib-stream + json.
+                    match: /static canUse\(\)\{return ([^}]+)\}getAlgorithm\(\)\{return"zstd-stream"\}/,
+                    replace: "static canUse(){return !$self.shouldAvoidNativeZstd()&&($1)}getAlgorithm(){return\"zstd-stream\"}"
+                },
             ]
         }
     ],
@@ -260,31 +325,50 @@ export default definePlugin({
             if (event?.code !== 4004 || !isSpoofingActive()) return;
             const platform = getEffectivePlatform();
             const label = platform === "native" ? "Native" : PLATFORM_INFOS[platform].label;
+
+            // Circuit-break: automatically reset to Native so the client cannot
+            // loop on a rejected spoof profile and escalate into global revocation.
+            try {
+                settings.store.plateforme = "native";
+            } catch { /* ignore */ }
+            syncNativeHeaderProfile("native");
+
             logger.warn(
-                `Gateway closed with 4004 (${event.reason ?? "Authentication failed"}) while spoofing "${label}". If you keep getting logged out, switch PlatformEmulator to Native and restart.`
+                `Gateway closed with 4004 (${event.reason ?? "Authentication failed"}) while spoofing "${label}". Automatically reset PlatformEmulator to Native to protect the session.`
             );
             try {
                 showToast(
-                    `PlatformEmulator (${label}): Discord rejected the session (4004). Switch to Native and restart if chat won't load.`,
+                    `PlatformEmulator (${label}): Discord rejected the session (4004). Auto-reset to Native — restart Discord before signing back in.`,
                     Toasts.Type.FAILURE
                 );
             } catch { /* ignore */ }
         }
     },
     start() {
-        bootPlatformSnapshot = getSelectedPlatform();
+        captureBootSnapshot();
         if (isSpoofingActive()) {
+            syncNativeHeaderProfile(getEffectivePlatform());
             installFastConnectGuard();
+        } else {
+            syncNativeHeaderProfile("native");
         }
     },
     stop() {
         uninstallFastConnectGuard();
+        syncNativeHeaderProfile("native");
     },
     applySuperProperties(properties: Record<string, any>): Record<string, any> {
+        if (!shouldPatchSuperProperties()) return properties;
         return buildCoherentProperties(properties);
     },
     buildIdentifyProperties(baseProperties: Record<string, any> = {}): Record<string, any> {
         return buildCoherentProperties(baseProperties);
+    },
+    shouldUseJsonGatewayEncoding(): boolean {
+        return isSpoofingActive() && shouldUseJsonGatewayEncoding(getEffectivePlatform());
+    },
+    shouldAvoidNativeZstd(): boolean {
+        return isSpoofingActive() && shouldAvoidNativeZstd(getEffectivePlatform());
     },
     closeFastConnect(fastConnect: { ws?: Record<string, any>; } | null | undefined) {
         neutralizeFastConnectSocket(fastConnect);
@@ -292,13 +376,25 @@ export default definePlugin({
     commands: [
         {
             name: "verify-platform",
-            description: "Display the active spoof profile. Restart Discord to apply it without forcing a Gateway reconnect.",
+            description: "Display the active spoof profile and any pending platform change waiting for restart.",
             execute: (_args, ctx) => {
-                const platform = getEffectivePlatform();
-                if (platform === "native" || !isSpoofingActive()) {
+                const snap = getBootSnapshot();
+                const pendingPlatform = getSelectedPlatform();
+                const pendingAggressive = Boolean(settings.store.aggressiveSpoofing);
+                const pendingLevel = String(settings.store.aggressiveLevel ?? "medium");
+                const active = isSpoofingActive();
+                const pendingActive = isPlatformActiveForState(pendingPlatform, pendingAggressive);
+                const hasPendingChange = pendingPlatform !== snap.platform
+                    || pendingAggressive !== snap.aggressiveSpoofing
+                    || pendingLevel !== snap.aggressiveLevel;
+
+                if (!active) {
                     const host = detectHostPlatform();
+                    const pendingNote = pendingActive
+                        ? ` Pending profile "${formatPlatformSummary(pendingPlatform, pendingAggressive, pendingLevel)}" will take effect after you restart Discord.`
+                        : " Select a different platform in settings and restart Discord to spoof.";
                     sendBotMessage(ctx.channel.id, {
-                        content: `PlatformEmulator is currently inactive (using native host platform: ${host}). Select a different platform in settings and restart Discord to spoof.`,
+                        content: `PlatformEmulator is currently inactive (using native host platform: ${host}).${pendingNote}`,
                         author: {
                             username: "PlatformEmulator"
                         }
@@ -306,18 +402,17 @@ export default definePlugin({
                     return;
                 }
 
-                const info = PLATFORM_INFOS[platform];
-                const summary = info.os ? `${info.os} (${info.browser})` : `${info.label} (${info.browser})`;
-                const aggressive = settings.store.aggressiveSpoofing && DESKTOP_PLATFORMS.has(platform)
-                    ? ` | Aggressive: ${settings.store.aggressiveLevel ?? "medium"}`
-                    : "";
+                const activeSummary = formatPlatformSummary(snap.platform, snap.aggressiveSpoofing, snap.aggressiveLevel);
+                const pendingNote = hasPendingChange
+                    ? ` Pending change to "${formatPlatformSummary(pendingPlatform, pendingAggressive, pendingLevel)}" will apply on your next Discord restart.`
+                    : " Spoofing is live for this session; no Gateway reconnect was forced.";
 
-                 sendBotMessage(ctx.channel.id, {
-                     content: `Current spoofed platform: ${summary}${aggressive}. The profile is applied on the next Discord restart; no Gateway reconnect was forced so the current session remains intact.`,
-                     author: {
-                         username: "PlatformEmulator"
-                     }
-                 });
+                sendBotMessage(ctx.channel.id, {
+                    content: `Active spoofed platform: ${activeSummary}.${pendingNote}`,
+                    author: {
+                        username: "PlatformEmulator"
+                    }
+                });
             }
         }
     ]

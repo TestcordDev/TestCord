@@ -5,14 +5,14 @@
  */
 
 import { RendererSettings } from "@main/settings";
-import { app, session } from "electron";
+import { app, type IpcMainInvokeEvent, session } from "electron";
 
 import {
     applySpoofedRequestHeaders,
     type DesktopPlatform,
-    isDiscordTrafficUrl,
     normalizePlatformKey,
     type PlatformKey,
+    shouldSpoofHeadersForUrl,
 } from "./profiles";
 
 interface PlatformEmulatorSettings {
@@ -26,31 +26,43 @@ function getHostPlatform(): DesktopPlatform {
     return "windows";
 }
 
-function getActiveSpoofPlatform(): PlatformKey {
+function getConfiguredSpoofPlatform(): PlatformKey {
     const store = (RendererSettings.store.plugins as Record<string, PlatformEmulatorSettings> | undefined)?.PlatformEmulator;
     if (!store?.enabled) return "native";
     return normalizePlatformKey(store.plateforme);
 }
 
+const hostPlatform = getHostPlatform();
+let activePlatform: PlatformKey = getConfiguredSpoofPlatform();
 let headerHookInstalled = false;
+
 function installHeaderSync() {
     if (headerHookInstalled) return;
     headerHookInstalled = true;
 
-    const hostPlatform = getHostPlatform();
-    const bootPlatform = getActiveSpoofPlatform();
-    if (bootPlatform === "native" || bootPlatform === hostPlatform) return;
+    activePlatform = getConfiguredSpoofPlatform();
 
-    // Uses <all_urls> because Testcord's webRequest multiplexer only expands
-    // <all_urls> to match wss:// Gateway upgrades alongside https:// REST calls.
+    // Always install once so a renderer soft-reload (Ctrl+R) after changing
+    // platform settings can resync via syncActivePlatform() without restarting
+    // the Electron main process. Uses <all_urls> because Testcord's webRequest
+    // multiplexer only expands <all_urls> to match wss:// Gateway upgrades.
     session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["<all_urls>"] }, (details, callback) => {
-        if (!isDiscordTrafficUrl(details.url)) {
+        if (activePlatform === "native" || activePlatform === hostPlatform) {
             return callback({ requestHeaders: details.requestHeaders });
         }
 
-        const nextHeaders = applySpoofedRequestHeaders(details.requestHeaders, bootPlatform, hostPlatform);
+        if (!shouldSpoofHeadersForUrl(details.url, activePlatform)) {
+            return callback({ requestHeaders: details.requestHeaders });
+        }
+
+        const nextHeaders = applySpoofedRequestHeaders(details.requestHeaders, activePlatform, hostPlatform);
         callback({ requestHeaders: nextHeaders });
     });
+}
+
+export function syncActivePlatform(_event: IpcMainInvokeEvent, platform: unknown): PlatformKey {
+    activePlatform = normalizePlatformKey(platform);
+    return activePlatform;
 }
 
 if (app.isReady()) installHeaderSync();
