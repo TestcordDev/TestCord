@@ -5,8 +5,8 @@
  */
 
 export type DesktopPlatform = "windows" | "linux" | "macos";
-export type SidecarPlatform = "android" | "mobile" | "vr" | "xbox" | "playstation";
-export type MainClientPlatform = "native" | DesktopPlatform | "web";
+export type SidecarPlatform = "web" | "android" | "mobile" | "vr" | "xbox" | "playstation";
+export type MainClientPlatform = "native" | DesktopPlatform;
 export type PlatformKey = MainClientPlatform | SidecarPlatform;
 
 export type SidecarTokenType = "user" | "bearer";
@@ -30,8 +30,11 @@ export interface SidecarProfileSpec {
     platform: SidecarPlatform;
     label: string;
     userAgent: string;
+    origin?: string;
+    secChUa?: string;
+    secChUaPlatform?: string;
     supportsPasswordLogin: boolean;
-    requiresMainWebForIcon: boolean;
+    requiresDesktopIdleForIcon: boolean;
     isConsole: boolean;
     buildProperties: (ids: SidecarProfileIds) => Record<string, any>;
 }
@@ -115,7 +118,7 @@ export const PLATFORM_INFOS: Record<Exclude<PlatformKey, "native">, PlatformInfo
     windows: { label: "Windows", os: "Windows", browser: "Discord Client", desktop: true },
     linux: { label: "Linux", os: "Linux", browser: "Discord Client", desktop: true },
     macos: { label: "macOS", os: "Mac OS X", browser: "Discord Client", desktop: true },
-    web: { label: "Web (Chrome)", browser: "Chrome", device: "" },
+    web: { label: "Web (Chrome)", os: "Windows", browser: "Chrome", device: "", sidecar: true },
     android: { label: "Android", os: "Android", browser: "Discord Android", device: "Pixel 8", sidecar: true },
     mobile: { label: "iOS (iPhone)", os: "iOS", browser: "Discord iOS", device: "iPhone17,3", sidecar: true },
     vr: { label: "VR Headset (Meta Quest)", os: "Android", browser: "Discord VR", device: "Quest 3", sidecar: true },
@@ -124,27 +127,58 @@ export const PLATFORM_INFOS: Record<Exclude<PlatformKey, "native">, PlatformInfo
 };
 
 export const DESKTOP_PLATFORMS = new Set<string>(["windows", "linux", "macos"]);
-export const SIDECAR_PLATFORMS = new Set<string>(["android", "mobile", "vr", "xbox", "playstation"]);
+export const SIDECAR_PLATFORMS = new Set<string>(["web", "android", "mobile", "vr", "xbox", "playstation"]);
 export const MOBILE_SIDECAR_PLATFORMS = new Set<string>(["android", "mobile"]);
 export const CONSOLE_SIDECAR_PLATFORMS = new Set<string>(["xbox", "playstation"]);
-export const JSON_GATEWAY_PLATFORMS = new Set<string>(["web"]);
-export const ZLIB_ONLY_GATEWAY_PLATFORMS = new Set<string>(["web"]);
 
-// Current Dec 2026 official Android / iOS / VR / Embedded protocol metadata
+// Current Dec 2026 official Web / Android / iOS / VR / Embedded protocol metadata
 // used exclusively by the isolated Node sidecar Gateway and platform token
 // validator (never mixed with Electron Desktop headers or REST traffic).
+export const WEB_CHROME_VERSION = "134.0.0.0";
+export const WEB_CHROME_USER_AGENT = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${WEB_CHROME_VERSION} Safari/537.36`;
+export const WEB_CLIENT_BUILD_NUMBER = 699679;
 export const ANDROID_CLIENT_VERSION = "359.20 - rn";
 export const ANDROID_VERSION_CODE = 359020;
 export const IOS_CLIENT_VERSION = "359.20";
 export const IOS_BUILD_NUMBER = 96963;
 
 export const SIDECAR_PROFILES: Record<SidecarPlatform, SidecarProfileSpec> = {
+    web: {
+        platform: "web",
+        label: "Web (Chrome)",
+        userAgent: WEB_CHROME_USER_AGENT,
+        origin: "https://discord.com",
+        secChUa: '"Chromium";v="134", "Google Chrome";v="134", "Not_A Brand";v="99"',
+        secChUaPlatform: '"Windows"',
+        supportsPasswordLogin: true,
+        requiresDesktopIdleForIcon: false,
+        isConsole: false,
+        buildProperties: ids => ({
+            os: "Windows",
+            browser: "Chrome",
+            device: "",
+            system_locale: "en-US",
+            has_client_mods: false,
+            browser_user_agent: WEB_CHROME_USER_AGENT,
+            browser_version: WEB_CHROME_VERSION,
+            os_version: "10",
+            referrer: "",
+            referring_domain: "",
+            referrer_current: "",
+            referring_domain_current: "",
+            release_channel: "stable",
+            client_build_number: WEB_CLIENT_BUILD_NUMBER,
+            client_event_source: null,
+            client_launch_id: ids.clientLaunchId,
+            ...(ids.heartbeatSessionId ? { client_heartbeat_session_id: ids.heartbeatSessionId } : {}),
+        }),
+    },
     android: {
         platform: "android",
         label: "Android",
         userAgent: `Discord-Android/${ANDROID_VERSION_CODE};RNA`,
         supportsPasswordLogin: true,
-        requiresMainWebForIcon: true,
+        requiresDesktopIdleForIcon: true,
         isConsole: false,
         buildProperties: ids => ({
             os: "Android",
@@ -170,7 +204,7 @@ export const SIDECAR_PROFILES: Record<SidecarPlatform, SidecarProfileSpec> = {
         label: "iOS (iPhone)",
         userAgent: `Discord-iOS/${ANDROID_VERSION_CODE};RNA`,
         supportsPasswordLogin: true,
-        requiresMainWebForIcon: true,
+        requiresDesktopIdleForIcon: true,
         isConsole: false,
         buildProperties: ids => ({
             os: "iOS",
@@ -196,7 +230,7 @@ export const SIDECAR_PROFILES: Record<SidecarPlatform, SidecarProfileSpec> = {
         label: "VR Headset (Meta Quest)",
         userAgent: `Discord-Android/${ANDROID_VERSION_CODE};RNA`,
         supportsPasswordLogin: true,
-        requiresMainWebForIcon: false,
+        requiresDesktopIdleForIcon: false,
         isConsole: false,
         buildProperties: ids => ({
             os: "Android",
@@ -222,7 +256,7 @@ export const SIDECAR_PROFILES: Record<SidecarPlatform, SidecarProfileSpec> = {
         label: "Xbox",
         userAgent: "Discord Embedded/0.0.8",
         supportsPasswordLogin: false,
-        requiresMainWebForIcon: false,
+        requiresDesktopIdleForIcon: false,
         isConsole: true,
         buildProperties: () => ({
             os: "Xbox",
@@ -240,7 +274,7 @@ export const SIDECAR_PROFILES: Record<SidecarPlatform, SidecarProfileSpec> = {
         label: "PlayStation",
         userAgent: "Discord Embedded/0.0.8",
         supportsPasswordLogin: false,
-        requiresMainWebForIcon: false,
+        requiresDesktopIdleForIcon: false,
         isConsole: true,
         buildProperties: () => ({
             os: "Playstation",
@@ -268,22 +302,6 @@ const DISCORD_APP_HOST_SUFFIXES = [
     "discord.gg",
 ];
 
-// Desktop-only keys stripped when emulating Chrome Web.
-const WEB_STRIPPED_KEYS = [
-    "native_build_number",
-    "client_version",
-    "os_sdk_version",
-    "os_build_revision",
-    "os_version_is_release",
-    "distro",
-    "window_manager",
-    "runtime_environment",
-    "display_server",
-    "os_arch",
-    "app_arch",
-    "install_source",
-] as const;
-
 export function normalizePlatformKey(raw: unknown): PlatformKey {
     if (typeof raw === "string" && (raw === "native" || raw in PLATFORM_INFOS)) {
         return raw as PlatformKey;
@@ -296,42 +314,20 @@ export function isSidecarPlatform(platform: PlatformKey): platform is SidecarPla
 }
 
 // Determines what identity the MAIN Electron client should present on its own
-// Desktop token. Non-desktop platforms (Android, iOS, VR, Xbox, PlayStation)
-// NEVER spoof the main Desktop token directly (which causes server-side
-// 4003 -> 401 -> 4004 session revocation). Instead:
-// - Android / iOS with a validated sidecar token: main Electron spoofs Chrome Web
-//   so `client_status.desktop` is omitted and Discord displays the green phone icon.
-// - VR / Xbox / PlayStation (or unconfigured mobile): main Electron stays Native.
-export function resolveMainClientPlatform(
-    selectedPlatform: PlatformKey,
-    hasSidecarToken: boolean
-): MainClientPlatform {
-    if (selectedPlatform === "native") return "native";
-    if (DESKTOP_PLATFORMS.has(selectedPlatform) || selectedPlatform === "web") {
-        return selectedPlatform as MainClientPlatform;
-    }
-    if (MOBILE_SIDECAR_PLATFORMS.has(selectedPlatform) && hasSidecarToken) {
-        return "web";
+// Desktop-minted token. Discord revokes a Desktop-minted token (401 Unauthorized
+// on all REST calls right after READY) if OP 2 IDENTIFY changes `browser` away
+// from `"Discord Client"` — even to `"Chrome"`.
+// Therefore, ONLY Desktop-to-Desktop picks (`windows`, `linux`, `macos`) spoof
+// the main Electron client. ALL other platforms (`web`, `android`, `mobile`,
+// `vr`, `xbox`, `playstation`) keep the main Electron client 100% Native
+// `"Discord Client"` and run their own validated session on the isolated Node
+// sidecar Gateway (with Desktop auto-idle via GatewaySocket.presenceUpdate for
+// Mobile so Discord natively displays the green mobile phone icon).
+export function resolveMainClientPlatform(selectedPlatform: PlatformKey): MainClientPlatform {
+    if (DESKTOP_PLATFORMS.has(selectedPlatform)) {
+        return selectedPlatform as DesktopPlatform;
     }
     return "native";
-}
-
-export function parseConfiguredSidecarSet(raw: unknown): Set<SidecarPlatform> {
-    const out = new Set<SidecarPlatform>();
-    if (typeof raw !== "string" || !raw.trim()) return out;
-    for (const part of raw.split(",")) {
-        const key = normalizePlatformKey(part.trim());
-        if (isSidecarPlatform(key)) out.add(key);
-    }
-    return out;
-}
-
-export function serializeConfiguredSidecarSet(platforms: Iterable<SidecarPlatform>): string {
-    const unique = new Set<SidecarPlatform>();
-    for (const p of platforms) {
-        if (isSidecarPlatform(p)) unique.add(p);
-    }
-    return [...unique].sort().join(",");
 }
 
 export function normalizeTokenInput(raw: string): { token: string; tokenType: SidecarTokenType; } | null {
@@ -350,15 +346,7 @@ export function normalizeTokenInput(raw: string): { token: string; tokenType: Si
 }
 
 export function usesSuperPropertiesSync(mainPlatform: MainClientPlatform): boolean {
-    return DESKTOP_PLATFORMS.has(mainPlatform) || mainPlatform === "web";
-}
-
-export function shouldUseJsonGatewayEncoding(mainPlatform: MainClientPlatform): boolean {
-    return JSON_GATEWAY_PLATFORMS.has(mainPlatform);
-}
-
-export function shouldAvoidNativeZstd(mainPlatform: MainClientPlatform): boolean {
-    return ZLIB_ONLY_GATEWAY_PLATFORMS.has(mainPlatform);
+    return DESKTOP_PLATFORMS.has(mainPlatform);
 }
 
 function hostMatchesSuffixes(hostname: string, suffixes: readonly string[]): boolean {
@@ -394,7 +382,7 @@ export function shouldSpoofHeadersForUrl(url: string, mainPlatform: MainClientPl
 export function detectChromeVersion(uaOverride?: string): string {
     const ua = uaOverride ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
     const match = /Chrome\/(\d+\.\d+\.\d+\.\d+)/.exec(ua);
-    return match?.[1] ?? "134.0.0.0";
+    return match?.[1] ?? WEB_CHROME_VERSION;
 }
 
 export function getDesktopOsToken(platform: DesktopPlatform): string {
@@ -411,11 +399,11 @@ export function getDesktopOsToken(platform: DesktopPlatform): string {
 export function getClientHintPlatform(platform: DesktopPlatform): string {
     switch (platform) {
         case "windows":
-            return "\"Windows\"";
+            return '"Windows"';
         case "macos":
-            return "\"macOS\"";
+            return '"macOS"';
         case "linux":
-            return "\"Linux\"";
+            return '"Linux"';
     }
 }
 
@@ -454,27 +442,6 @@ export function rewriteDesktopUserAgent(
     return `Mozilla/5.0 (${osToken}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Safari/537.36`;
 }
 
-export function buildWebUserAgent(currentUa: string | undefined, fallbackHost: DesktopPlatform = "windows"): string {
-    const sourceUa = currentUa || (typeof navigator !== "undefined" ? navigator.userAgent : "");
-    if (sourceUa) {
-        const cleaned = sourceUa
-            .replace(/\s+discord\/\S+/gi, "")
-            .replace(/\s+Electron\/\S+/gi, "")
-            .replace(/\s{2,}/g, " ")
-            .trim();
-        if (cleaned) return cleaned;
-    }
-    const osToken = getDesktopOsToken(fallbackHost);
-    const chrome = detectChromeVersion(sourceUa);
-    return `Mozilla/5.0 (${osToken}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chrome} Safari/537.36`;
-}
-
-function resolveWebOsVersion(osName: string): string {
-    if (osName === "Windows") return "10";
-    if (osName === "Mac OS X") return "10.15.7";
-    return "";
-}
-
 function resolveDesktopClientVersion(
     desktop: DesktopPlatform,
     existingVersion: unknown,
@@ -488,13 +455,10 @@ function resolveDesktopClientVersion(
 }
 
 export function getSpoofedHttpUserAgent(
-    platform: DesktopPlatform | "web",
+    platform: DesktopPlatform,
     currentUa: string | undefined,
     hostPlatform: DesktopPlatform | "web"
 ): string {
-    if (platform === "web") {
-        return buildWebUserAgent(currentUa, hostPlatform === "web" ? "windows" : hostPlatform);
-    }
     const clientVersion = platform !== hostPlatform ? resolveDesktopProfile(platform).clientVersion : undefined;
     return rewriteDesktopUserAgent(currentUa, platform, clientVersion);
 }
@@ -515,76 +479,59 @@ export function applyPlatformProperties(
     if (platform === "native") return baseProperties;
 
     const next: Record<string, any> = { ...baseProperties };
+    const profile = resolveDesktopProfile(platform);
+    const sameAsHost = platform === hostPlatform;
 
-    if (DESKTOP_PLATFORMS.has(platform)) {
-        const desktop = platform as DesktopPlatform;
-        const profile = resolveDesktopProfile(desktop);
-        const sameAsHost = desktop === hostPlatform;
+    next.os = profile.os;
+    next.browser = "Discord Client";
+    if (!sameAsHost) {
+        const clientVersion = resolveDesktopClientVersion(platform, next.client_version, hostPlatform);
+        next.os_version = profile.osVersion;
+        next.client_version = clientVersion;
+        next.browser_user_agent = rewriteDesktopUserAgent(
+            typeof next.browser_user_agent === "string" ? next.browser_user_agent : opts.currentUa,
+            platform,
+            clientVersion
+        );
 
-        next.os = profile.os;
-        next.browser = "Discord Client";
-        if (!sameAsHost) {
-            const clientVersion = resolveDesktopClientVersion(desktop, next.client_version, hostPlatform);
-            next.os_version = profile.osVersion;
-            next.client_version = clientVersion;
-            next.browser_user_agent = rewriteDesktopUserAgent(
-                typeof next.browser_user_agent === "string" ? next.browser_user_agent : opts.currentUa,
-                desktop,
-                clientVersion
-            );
-
-            if (desktop === "windows") {
-                delete next.distro;
-                delete next.window_manager;
-                delete next.runtime_environment;
-                delete next.display_server;
-                next.os_sdk_version = "22631";
-                next.os_version_is_release = true;
-                next.os_build_revision = "4317";
-            } else if (desktop === "macos") {
-                delete next.distro;
-                delete next.window_manager;
-                delete next.runtime_environment;
-                delete next.display_server;
-                delete next.os_build_revision;
-                delete next.os_version_is_release;
-                next.os_sdk_version = "24";
-                next.native_build_number = null;
-            } else {
-                delete next.os_sdk_version;
-                delete next.os_build_revision;
-                delete next.os_version_is_release;
-                next.native_build_number = null;
-                if (!next.distro) {
-                    next.distro = "Ubuntu 24.04.2 LTS";
-                }
+        if (platform === "windows") {
+            delete next.distro;
+            delete next.window_manager;
+            delete next.runtime_environment;
+            delete next.display_server;
+            next.os_sdk_version = "22631";
+            next.os_version_is_release = true;
+            next.os_build_revision = "4317";
+        } else if (platform === "macos") {
+            delete next.distro;
+            delete next.window_manager;
+            delete next.runtime_environment;
+            delete next.display_server;
+            delete next.os_build_revision;
+            delete next.os_version_is_release;
+            next.os_sdk_version = "24";
+            next.native_build_number = null;
+        } else {
+            delete next.os_sdk_version;
+            delete next.os_build_revision;
+            delete next.os_version_is_release;
+            next.native_build_number = null;
+            if (!next.distro) {
+                next.distro = "Ubuntu 24.04.2 LTS";
             }
         }
-
-        if (opts.aggressiveSpoofing) {
-            const level = opts.aggressiveLevel ?? "medium";
-            next.device = "";
-            next.system_locale = "en-US";
-            if (level === "medium" || level === "high") {
-                next.referrer = "";
-                next.referring_domain = "";
-            }
-        }
-
-        return next;
     }
 
-    // Web (Chrome): strip Desktop-only keys while preserving real build/session metadata.
-    const fallbackHost: DesktopPlatform = hostPlatform === "web" ? "windows" : hostPlatform;
-    const currentUa = typeof next.browser_user_agent === "string" ? next.browser_user_agent : opts.currentUa;
-    for (const key of WEB_STRIPPED_KEYS) delete next[key];
-    const osName = typeof next.os === "string" && next.os ? next.os : resolveDesktopProfile(fallbackHost).os;
-    next.os = osName;
-    next.os_version = resolveWebOsVersion(osName);
-    next.browser = "Chrome";
-    next.device = "";
-    next.browser_user_agent = buildWebUserAgent(currentUa, fallbackHost);
-    next.browser_version = detectChromeVersion(currentUa);
+    if (opts.aggressiveSpoofing) {
+        const level = opts.aggressiveLevel ?? "medium";
+        next.device = "";
+        next.system_locale = "en-US";
+        if (level === "medium" || level === "high") {
+            next.referrer = "";
+            next.referring_domain = "";
+        }
+    }
+
     return next;
 }
 
@@ -619,27 +566,14 @@ export function applySpoofedRequestHeaders(
 
     const headers: Record<string, string> = { ...requestHeaders };
     const currentUa = findHeaderValue(headers, "User-Agent");
-    const spoofedUa = getSpoofedHttpUserAgent(mainPlatform as DesktopPlatform | "web", currentUa, hostPlatform);
+    const spoofedUa = getSpoofedHttpUserAgent(mainPlatform, currentUa, hostPlatform);
 
     deleteHeaderCaseInsensitive(headers, "User-Agent");
     headers["User-Agent"] = spoofedUa;
 
-    if (DESKTOP_PLATFORMS.has(mainPlatform)) {
-        deleteHeaderCaseInsensitive(headers, "Sec-CH-UA-Platform");
-        deleteHeaderCaseInsensitive(headers, "Sec-CH-UA-Mobile");
-        headers["Sec-CH-UA-Platform"] = getClientHintPlatform(mainPlatform as DesktopPlatform);
-        headers["Sec-CH-UA-Mobile"] = "?0";
-        return headers;
-    }
-
-    // Web (Chrome)
-    const chromeMajor = detectChromeVersion(currentUa).split(".")[0];
-    const fallbackHost: DesktopPlatform = hostPlatform === "web" ? "windows" : hostPlatform;
-    deleteHeaderCaseInsensitive(headers, "Sec-CH-UA");
     deleteHeaderCaseInsensitive(headers, "Sec-CH-UA-Platform");
     deleteHeaderCaseInsensitive(headers, "Sec-CH-UA-Mobile");
-    headers["Sec-CH-UA"] = `"Chromium";v="${chromeMajor}", "Google Chrome";v="${chromeMajor}", "Not_A Brand";v="99"`;
-    headers["Sec-CH-UA-Platform"] = getClientHintPlatform(fallbackHost);
+    headers["Sec-CH-UA-Platform"] = getClientHintPlatform(mainPlatform);
     headers["Sec-CH-UA-Mobile"] = "?0";
     return headers;
 }

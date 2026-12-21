@@ -39,11 +39,17 @@ interface LoadedPlugin {
     plugin: any;
     settingsStore: Record<string, any>;
     fakeWindow: Record<string, any>;
+    fakeGatewaySocket: {
+        isConnected: () => boolean;
+        presenceUpdate: (status: string, since: number | null, activities: any[], afk: boolean) => void;
+        sentWirePresences: Array<{ status: string; since: number | null; activities: any[]; afk: boolean; }>;
+    };
     sentMessages: Array<{ channelId: string; msg: any; }>;
     toasts: Array<{ message: string; type: any; }>;
     logs: string[];
     syncedNativePlatforms: string[];
     sidecarConnectCalls: Array<{ platform: string; presence: any; }>;
+    sidecarPresenceUpdates: any[];
     sidecarDisconnectCount: number;
 }
 
@@ -61,7 +67,6 @@ function loadTsModule(relPath: string): any {
 
 function loadPlugin(opts?: {
     plateforme?: string;
-    sidecarConfiguredPlatforms?: string;
     aggressiveSpoofing?: boolean;
     aggressiveLevel?: string;
     userAgent?: string;
@@ -83,7 +88,6 @@ function loadPlugin(opts?: {
 
     const settingsStore: Record<string, any> = {
         plateforme: opts?.plateforme ?? "native",
-        sidecarConfiguredPlatforms: opts?.sidecarConfiguredPlatforms ?? "",
         aggressiveSpoofing: opts?.aggressiveSpoofing ?? false,
         aggressiveLevel: opts?.aggressiveLevel ?? "medium",
     };
@@ -93,7 +97,21 @@ function loadPlugin(opts?: {
     const logs: string[] = [];
     const syncedNativePlatforms: string[] = [];
     const sidecarConnectCalls: Array<{ platform: string; presence: any; }> = [];
+    const sidecarPresenceUpdates: any[] = [];
     let sidecarDisconnectCount = 0;
+
+    const sentWirePresences: Array<{ status: string; since: number | null; activities: any[]; afk: boolean; }> = [];
+    const mod = { exports: {} as any };
+
+    const fakeGatewaySocket = {
+        isConnected: () => true,
+        presenceUpdate(status: string, since: number | null, activities: any[], afk: boolean) {
+            // Simulates Discord's patched GatewaySocket.presenceUpdate calling transformMainPresence.
+            const wire = mod.exports.default.transformMainPresence(fakeGatewaySocket, status, since, activities, afk);
+            sentWirePresences.push(wire);
+        },
+        sentWirePresences,
+    };
 
     const storage = new Map<string, string>();
     const fakeWindow: Record<string, any> = {
@@ -111,7 +129,6 @@ function loadPlugin(opts?: {
         platform: opts?.platform ?? "Linux x86_64"
     };
 
-    const mod = { exports: {} as any };
     const req = (id: string) => {
         if (id === "./profiles") return profilesMod;
         if (id === "@api/Commands/commandHelpers") {
@@ -147,6 +164,16 @@ function loadPlugin(opts?: {
                 default: (p: any) => p,
                 OptionType: { STRING: 0, BOOLEAN: 3, SELECT: 4, COMPONENT: 6 },
                 StartAt: { Init: "Init" }
+            };
+        }
+        if (id === "@webpack") {
+            return {
+                findStoreLazy: (name: string) => {
+                    if (name === "GatewayConnectionStore") {
+                        return { getSocket: () => fakeGatewaySocket };
+                    }
+                    return {};
+                },
             };
         }
         if (id === "@webpack/common") {
@@ -192,7 +219,10 @@ function loadPlugin(opts?: {
             sidecarDisconnectCount += 1;
             return { state: "disconnected", platform: null };
         },
-        updateSidecarPresence: async () => ({ state: "connected" }),
+        updateSidecarPresence: async (presence: any) => {
+            sidecarPresenceUpdates.push(presence);
+            return { state: "connected" };
+        },
     };
 
     runInNewContext(code, {
@@ -216,11 +246,13 @@ function loadPlugin(opts?: {
         plugin: mod.exports.default,
         settingsStore,
         fakeWindow,
+        fakeGatewaySocket,
         sentMessages,
         toasts,
         logs,
         syncedNativePlatforms,
         sidecarConnectCalls,
+        sidecarPresenceUpdates,
         get sidecarDisconnectCount() { return sidecarDisconnectCount; },
     };
 }
@@ -254,27 +286,23 @@ function encodeServerClose(code: number, reason = ""): Buffer {
 
 // --- Core Routing & Main Client Spoofing Tests ---
 
-test("resolveMainClientPlatform routes Mobile+token to Web, VR/Console to Native, and Desktop/Web directly", () => {
-    assert.equal(resolveMainClientPlatform("native", false), "native");
-    assert.equal(resolveMainClientPlatform("windows", false), "windows");
-    assert.equal(resolveMainClientPlatform("web", false), "web");
+test("resolveMainClientPlatform ONLY spoofs Desktop-to-Desktop; Web/Mobile/VR/Console ALWAYS stay Native", () => {
+    assert.equal(resolveMainClientPlatform("native"), "native");
+    assert.equal(resolveMainClientPlatform("windows"), "windows");
+    assert.equal(resolveMainClientPlatform("linux"), "linux");
+    assert.equal(resolveMainClientPlatform("macos"), "macos");
 
-    // Android/iOS without a validated sidecar token keep main client 100% Native (zero risk).
-    assert.equal(resolveMainClientPlatform("android", false), "native");
-    assert.equal(resolveMainClientPlatform("mobile", false), "native");
-
-    // Android/iOS WITH a validated sidecar token switch main client to Web so Desktop does not hide mobile icon.
-    assert.equal(resolveMainClientPlatform("android", true), "web");
-    assert.equal(resolveMainClientPlatform("mobile", true), "web");
-
-    // VR, Xbox, PlayStation ALWAYS keep main Desktop Native (VR overrides Desktop; Console never touches main token).
-    assert.equal(resolveMainClientPlatform("vr", true), "native");
-    assert.equal(resolveMainClientPlatform("xbox", true), "native");
-    assert.equal(resolveMainClientPlatform("playstation", true), "native");
+    // Web, Android, iOS, VR, Xbox, and PlayStation NEVER change the main Desktop token's browser away from "Discord Client".
+    assert.equal(resolveMainClientPlatform("web"), "native");
+    assert.equal(resolveMainClientPlatform("android"), "native");
+    assert.equal(resolveMainClientPlatform("mobile"), "native");
+    assert.equal(resolveMainClientPlatform("vr"), "native");
+    assert.equal(resolveMainClientPlatform("xbox"), "native");
+    assert.equal(resolveMainClientPlatform("playstation"), "native");
 });
 
 test("normalizeTokenInput strips quotes and detects OAuth2 Bearer vs user tokens", () => {
-    assert.deepEqual(normalizeTokenInput("  \"abc.def.ghi\"  "), { token: "abc.def.ghi", tokenType: "user" });
+    assert.deepEqual(normalizeTokenInput('  "abc.def.ghi"  '), { token: "abc.def.ghi", tokenType: "user" });
     assert.deepEqual(normalizeTokenInput("Bearer oauth_token_123"), { token: "oauth_token_123", tokenType: "bearer" });
     assert.deepEqual(normalizeTokenInput("bearer   xyz987"), { token: "xyz987", tokenType: "bearer" });
     assert.equal(normalizeTokenInput("bad\ntoken"), null);
@@ -306,64 +334,98 @@ test("desktop-to-desktop spoofing updates OS, strips Linux display_server/runtim
     assert.match(win.browser_user_agent, /discord\/1\.0\.9274/);
 });
 
-test("web spoofing strips Desktop-only fields and forces JSON + zlib-stream", () => {
-    const { plugin } = loadPlugin({ plateforme: "web", platform: "Linux x86_64" });
-    plugin.start();
+test("Web, Android, and VR leave main Desktop IDENTIFY and SuperProperties patches inactive (zero 401 risk)", () => {
+    for (const platform of ["web", "android", "mobile", "vr", "xbox", "playstation"]) {
+        const { plugin } = loadPlugin({ plateforme: platform, platform: "Linux x86_64" });
+        plugin.start();
 
-    assert.equal(plugin.shouldUseJsonGatewayEncoding(), true);
-    assert.equal(plugin.shouldAvoidNativeZstd(), true);
+        const superPatch = plugin.patches.find((p: any) => p.find === "getSuperPropertiesBase64:");
+        const identifyPatch = plugin.patches.find((p: any) => p.find === "_doIdentify(){" && typeof p.predicate === "function");
+        const presencePatch = plugin.patches.find((p: any) => p.find === "_doIdentify(){" && !p.predicate);
 
-    const out = plugin.buildIdentifyProperties({
-        os: "Linux",
-        browser: "Discord Client",
-        client_version: "0.0.85",
-        native_build_number: 12345,
-        distro: "Arch Linux",
-        display_server: "wayland",
-        browser_user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) discord/0.0.85 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36",
-    });
-
-    assert.equal(out.browser, "Chrome");
-    assert.equal(out.distro, undefined);
-    assert.equal(out.display_server, undefined);
-    assert.equal(out.client_version, undefined);
-    assert.doesNotMatch(out.browser_user_agent, /Electron|discord\//i);
-});
-
-test("Android with configured sidecar token switches main client to Web (never sends Discord Android on main token)", () => {
-    const { plugin } = loadPlugin({
-        plateforme: "android",
-        sidecarConfiguredPlatforms: "android",
-        platform: "Linux x86_64",
-    });
-    plugin.start();
-
-    const superPatch = plugin.patches.find((p: any) => p.find === "getSuperPropertiesBase64:");
-    const identifyPatch = plugin.patches.find((p: any) => p.find === "_doIdentify(){");
-    assert.equal(superPatch.predicate(), true);
-    assert.equal(identifyPatch.predicate(), true);
-    assert.equal(plugin.shouldUseJsonGatewayEncoding(), true);
-
-    const out = plugin.buildIdentifyProperties({
-        os: "Linux",
-        browser: "Discord Client",
-        browser_user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) discord/0.0.85 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36",
-    });
-    assert.equal(out.browser, "Chrome");
-    assert.notEqual(out.browser, "Discord Android");
-});
-
-test("VR with configured sidecar token leaves main client 100% Native (no fast-connect trap, no patches active)", () => {
-    const { plugin } = loadPlugin({
-        plateforme: "vr",
-        sidecarConfiguredPlatforms: "vr",
-        platform: "Linux x86_64",
-    });
-    plugin.start();
-
-    for (const patch of plugin.patches) {
-        assert.equal(patch.predicate(), false);
+        assert.equal(superPatch.predicate(), false, `${platform} must not patch SuperProperties`);
+        assert.equal(identifyPatch.predicate(), false, `${platform} must not patch main _doIdentify`);
+        assert.ok(presencePatch, `${platform} should keep lightweight presenceUpdate hook available`);
+        plugin.stop();
     }
+});
+
+test("Mobile sidecar auto-idle rewrites Desktop wire status online->idle ONLY while Mobile sidecar is connected", () => {
+    const { plugin, fakeGatewaySocket, sidecarPresenceUpdates } = loadPlugin({
+        plateforme: "android",
+        platform: "Linux x86_64",
+    });
+    plugin.start();
+
+    // 1. Before Mobile sidecar connects, Desktop presence passes through untouched.
+    fakeGatewaySocket.presenceUpdate("online", 0, [{ name: "Hollow Knight", type: 0 }], false);
+    assert.equal(fakeGatewaySocket.sentWirePresences.at(-1)?.status, "online");
+    assert.equal(fakeGatewaySocket.sentWirePresences.at(-1)?.afk, false);
+    assert.equal(sidecarPresenceUpdates.at(-1)?.status, "online");
+
+    // 2. When Android sidecar reaches "connected", Desktop automatically re-sends status="idle", afk=true.
+    plugin.applySidecarStatus({
+        state: "connected",
+        platform: "android",
+        tokenType: "user",
+        userId: "42",
+        username: "mobile_user",
+        sessionIdPrefix: "sess1234",
+        lastCloseCode: null,
+        lastError: null,
+        connectedAt: Date.now(),
+    });
+    const idleWire = fakeGatewaySocket.sentWirePresences.at(-1)!;
+    assert.equal(idleWire.status, "idle");
+    assert.equal(idleWire.afk, true);
+    assert.equal(typeof idleWire.since, "number");
+    assert.equal(idleWire.activities[0]?.name, "Hollow Knight");
+
+    // 3. Subsequent Desktop "online" updates stay idle on the wire while mirroring "online" to Mobile sidecar.
+    fakeGatewaySocket.presenceUpdate("online", 0, [], false);
+    assert.equal(fakeGatewaySocket.sentWirePresences.at(-1)?.status, "idle");
+    assert.equal(fakeGatewaySocket.sentWirePresences.at(-1)?.afk, true);
+    assert.equal(sidecarPresenceUpdates.at(-1)?.status, "online");
+
+    // 4. Non-online statuses (dnd / invisible) are NEVER overridden with idle.
+    fakeGatewaySocket.presenceUpdate("dnd", 0, [], false);
+    assert.equal(fakeGatewaySocket.sentWirePresences.at(-1)?.status, "dnd");
+    assert.equal(sidecarPresenceUpdates.at(-1)?.status, "dnd");
+
+    fakeGatewaySocket.presenceUpdate("online", 0, [], false);
+    assert.equal(fakeGatewaySocket.sentWirePresences.at(-1)?.status, "idle");
+
+    // 5. When Mobile sidecar disconnects, Desktop immediately restores "online" on the wire!
+    plugin.applySidecarStatus({
+        state: "disconnected",
+        platform: null,
+        tokenType: null,
+        userId: null,
+        username: null,
+        sessionIdPrefix: null,
+        lastCloseCode: null,
+        lastError: null,
+        connectedAt: null,
+    });
+    assert.equal(fakeGatewaySocket.sentWirePresences.at(-1)?.status, "online");
+    assert.equal(fakeGatewaySocket.sentWirePresences.at(-1)?.afk, false);
+
+    // 6. Web and VR sidecars do NOT put Desktop into auto-idle.
+    plugin.applySidecarStatus({
+        state: "connected",
+        platform: "web",
+        tokenType: "user",
+        userId: "42",
+        username: "web_user",
+        sessionIdPrefix: "web12345",
+        lastCloseCode: null,
+        lastError: null,
+        connectedAt: Date.now(),
+    });
+    fakeGatewaySocket.presenceUpdate("online", 0, [], false);
+    assert.equal(fakeGatewaySocket.sentWirePresences.at(-1)?.status, "online");
+
+    plugin.stop();
 });
 
 test("StartAt.Init traps window._ws before fast-connect sends Desktop IDENTIFY when main spoofing is active", () => {
@@ -384,6 +446,7 @@ test("StartAt.Init traps window._ws before fast-connect sends Desktop IDENTIFY w
     assert.equal(fakeWs.onopen, null);
     fakeWs.send("late");
     assert.equal(sendCount, 0);
+    plugin.stop();
 });
 
 test("4004 circuit breaker resets main spoof to Native and warns without looping", () => {
@@ -398,24 +461,26 @@ test("4004 circuit breaker resets main spoof to Native and warns without looping
     assert.equal(syncedNativePlatforms.at(-1), "native");
     assert.equal(toasts.length, 1);
     assert.match(logs[0], /4004/);
+    plugin.stop();
 });
 
-test("URL scoping and header rewriting stay strictly scoped to Discord app origins", () => {
+test("URL scoping and header rewriting stay strictly scoped to Desktop-to-Desktop Discord app origins", () => {
     assert.equal(isDiscordTrafficUrl("wss://gateway.discord.gg/?v=9&encoding=etf"), true);
     assert.equal(shouldSpoofHeadersForUrl("https://discord.com/api/v9/users/@me", "windows"), true);
     assert.equal(shouldSpoofHeadersForUrl("https://cdn.discordapp.com/avatars/1/a.png", "windows"), true);
     assert.equal(shouldSpoofHeadersForUrl("https://discord.com/api/v9/users/@me", "native"), false);
 
-    const webHeaders = applySpoofedRequestHeaders(
+    const winHeaders = applySpoofedRequestHeaders(
         {
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) discord/0.0.85 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36",
-            "Sec-CH-UA": "\"Electron\";v=\"44\"",
+            "Sec-CH-UA-Platform": '"Linux"',
         },
-        "web",
+        "windows",
         "linux"
     );
-    assert.doesNotMatch(webHeaders["User-Agent"], /Electron|discord\//i);
-    assert.match(webHeaders["Sec-CH-UA"], /Google Chrome/);
+    assert.match(winHeaders["User-Agent"], /Windows NT 10\.0; Win64; x64/);
+    assert.match(winHeaders["User-Agent"], /discord\/1\.0\.9274/);
+    assert.equal(winHeaders["Sec-CH-UA-Platform"], '"Windows"');
 });
 
 // --- RFC 6455 Codec Unit Tests ---
@@ -711,14 +776,111 @@ test("loginForPlatform, submitPlatformMfa, and validatePlatformToken send clean 
         const badScope = await validatePlatformToken("playstation", "Bearer missing_scope_oauth", { apiBaseUrl });
         assert.equal(badScope.ok, false);
         assert.match(badScope.error ?? "", /gateway\.connect/);
+        // 6. Web (Chrome) sidecar login sends Origin, Referer, Sec-CH-UA, and Chrome X-Super-Properties.
+        const webLogin = await loginForPlatform("web", "web@example.com", "secret", { apiBaseUrl });
+        assert.equal(webLogin.status, "authenticated");
+        const webLoginReq = seenRequests.filter(r => r.url === "/api/v9/auth/login").at(-1)!;
+        assert.equal(webLoginReq.headers.origin, "https://discord.com");
+        assert.equal(webLoginReq.headers.referer, "https://discord.com/");
+        assert.match(String(webLoginReq.headers["sec-ch-ua"]), /Google Chrome/);
+        assert.doesNotMatch(String(webLoginReq.headers["user-agent"]), /Electron|discord\//i);
+        const webSp = JSON.parse(Buffer.from(String(webLoginReq.headers["x-super-properties"]), "base64").toString("utf8"));
+        assert.equal(webSp.browser, "Chrome");
+        assert.equal(webSp.os, "Windows");
     } finally {
         await new Promise<void>(resolve => apiServer.close(() => resolve()));
     }
 });
 
+test("SidecarGatewayClient for Web (Chrome) includes Origin: https://discord.com and Chrome IDENTIFY properties", async () => {
+    const receivedHeaders: Record<string, string> = {};
+    const receivedPayloads: any[] = [];
+
+    const server = net.createServer(sock => {
+        let upgraded = false;
+        let rawBuf = Buffer.alloc(0);
+        const frameParser = new WsFrameParser();
+
+        sock.on("data", rawChunk => {
+            const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+            if (!upgraded) {
+                rawBuf = Buffer.concat([rawBuf, chunk]);
+                const end = rawBuf.indexOf("\r\n\r\n");
+                if (end === -1) return;
+                const lines = rawBuf.subarray(0, end).toString("latin1").split("\r\n");
+                for (let i = 1; i < lines.length; i++) {
+                    const idx = lines[i].indexOf(":");
+                    if (idx === -1) continue;
+                    receivedHeaders[lines[i].slice(0, idx).trim().toLowerCase()] = lines[i].slice(idx + 1).trim();
+                }
+                const accept = createHash("sha1")
+                    .update(receivedHeaders["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+                    .digest("base64");
+                sock.write(
+                    "HTTP/1.1 101 Switching Protocols\r\n"
+                    + "Upgrade: websocket\r\n"
+                    + "Connection: Upgrade\r\n"
+                    + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
+                );
+                upgraded = true;
+                sock.write(encodeServerFrame(0x01, Buffer.from(JSON.stringify({ op: 10, d: { heartbeat_interval: 60_000 } }))));
+                return;
+            }
+
+            for (const msg of frameParser.push(chunk)) {
+                if (msg.opcode === 0x01) {
+                    const parsed = JSON.parse(msg.payload.toString("utf8"));
+                    receivedPayloads.push(parsed);
+                    if (parsed.op === 2) {
+                        sock.write(encodeServerFrame(0x01, Buffer.from(JSON.stringify({
+                            op: 0,
+                            s: 1,
+                            t: "READY",
+                            d: { session_id: "sess_web_123", user: { id: "88", username: "web_tester" } },
+                        }))));
+                    }
+                }
+            }
+        });
+    });
+
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = server.address() as net.AddressInfo;
+
+    try {
+        let resolveReady!: () => void;
+        const readyPromise = new Promise<void>(r => { resolveReady = r; });
+
+        const client = new SidecarGatewayClient({
+            platform: "web",
+            token: "web_sidecar_token",
+            tokenType: "user",
+            gatewayUrl: `ws://127.0.0.1:${port}/?v=9&encoding=json&compress=zlib-stream`,
+            onStatusChange: st => {
+                if (st.state === "connected") resolveReady();
+            },
+        });
+
+        client.start();
+        await readyPromise;
+
+        assert.equal(receivedHeaders.origin, "https://discord.com");
+        assert.match(receivedHeaders["user-agent"], /Chrome\/134\.0\.0\.0/);
+        const identify = receivedPayloads.find(p => p.op === 2);
+        assert.ok(identify);
+        assert.equal(identify.d.properties.browser, "Chrome");
+        assert.equal(identify.d.properties.os, "Windows");
+        assert.equal(client.getStatus().username, "web_tester");
+
+        client.stop();
+    } finally {
+        await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+});
+
 // --- Native Main Process Encrypted Vault & Header Sync Tests ---
 
-test("native.ts encrypts vaulted tokens, never leaks raw tokens in summary, and routes Android+token main headers to Web", async () => {
+test("native.ts encrypts vaulted tokens, keeps main Electron 100% Native for ALL sidecar platforms, and spoofs Desktop-to-Desktop", async () => {
     const tmpDir = mkdtempSync(join(tmpdir(), "pe-vault-test-"));
     try {
         const source = readFileSync(new URL("./native.ts", import.meta.url), "utf8");
@@ -817,14 +979,6 @@ test("native.ts encrypts vaulted tokens, never leaks raw tokens in summary, and 
         const nativeMod = mod.exports;
         const rawElectronUa = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) discord/0.0.85 Chrome/152.0.7977.169 Electron/44.12.1 Safari/537.36";
 
-        // Before saving an Android token, main client stays untouched Native!
-        let beforeHeaders: Record<string, string> = {};
-        headerListener!(
-            { url: "https://discord.com/api/v9/users/@me", requestHeaders: { "User-Agent": rawElectronUa } },
-            res => { beforeHeaders = res.requestHeaders; }
-        );
-        assert.equal(beforeHeaders["User-Agent"], rawElectronUa);
-
         // Save & validate an Android sidecar token.
         const valRes = await nativeMod.validateAndSaveToken({}, "android", "super_secret_mobile_token");
         assert.equal(valRes.ok, true);
@@ -841,23 +995,27 @@ test("native.ts encrypts vaulted tokens, never leaks raw tokens in summary, and 
         assert.equal("token" in summary[0], false);
         assert.equal("ciphertext" in summary[0], false);
 
-        // Now that Android has a vaulted token, main Electron headers automatically switch to Chrome Web!
-        let afterHeaders: Record<string, string> = {};
-        headerListener!(
-            { url: "https://discord.com/api/v9/users/@me", requestHeaders: { "User-Agent": rawElectronUa } },
-            res => { afterHeaders = res.requestHeaders; }
-        );
-        assert.doesNotMatch(afterHeaders["User-Agent"], /Electron|discord\//i);
-        assert.match(afterHeaders["Sec-CH-UA"], /Google Chrome/);
+        // ALL sidecar platforms (android, web, vr) MUST leave main Electron headers 100% Native!
+        for (const sidecar of ["android", "web", "vr"]) {
+            nativeMod.syncActivePlatform({}, sidecar);
+            let outHeaders: Record<string, string> = {};
+            headerListener!(
+                { url: "https://discord.com/api/v9/users/@me", requestHeaders: { "User-Agent": rawElectronUa } },
+                res => { outHeaders = res.requestHeaders; }
+            );
+            assert.equal(outHeaders["User-Agent"], rawElectronUa, `${sidecar} must keep main Electron UA untouched`);
+        }
 
-        // Switching to VR keeps main Electron headers 100% Native!
-        nativeMod.syncActivePlatform({}, "vr");
-        let vrHeaders: Record<string, string> = {};
+        // Desktop-to-Desktop (windows from linux) rewrites main Electron headers cleanly.
+        nativeMod.syncActivePlatform({}, "windows");
+        let winHeaders: Record<string, string> = {};
         headerListener!(
             { url: "https://discord.com/api/v9/users/@me", requestHeaders: { "User-Agent": rawElectronUa } },
-            res => { vrHeaders = res.requestHeaders; }
+            res => { winHeaders = res.requestHeaders; }
         );
-        assert.equal(vrHeaders["User-Agent"], rawElectronUa);
+        assert.match(winHeaders["User-Agent"], /Windows NT 10\.0; Win64; x64/);
+        assert.match(winHeaders["User-Agent"], /discord\/1\.0\.9274/);
+        assert.equal(winHeaders["Sec-CH-UA-Platform"], '"Windows"');
 
         // Clearing Android token removes it cleanly.
         nativeMod.clearPlatformToken({}, "android");

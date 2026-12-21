@@ -15,6 +15,7 @@ import { Paragraph } from "@components/Paragraph";
 import { TestcordDevs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType, type PluginNative, StartAt } from "@utils/types";
+import { findStoreLazy } from "@webpack";
 import {
     ConnectedAccountsStore,
     SelfPresenceStore,
@@ -35,13 +36,9 @@ import {
     type MainClientPlatform,
     MOBILE_SIDECAR_PLATFORMS,
     normalizePlatformKey,
-    parseConfiguredSidecarSet,
     PLATFORM_INFOS,
     type PlatformKey,
     resolveMainClientPlatform,
-    serializeConfiguredSidecarSet,
-    shouldAvoidNativeZstd,
-    shouldUseJsonGatewayEncoding,
     SIDECAR_PROFILES,
     type SidecarPlatform,
     type SidecarPresence,
@@ -57,8 +54,20 @@ const Native = (typeof IS_DISCORD_DESKTOP !== "undefined" && IS_DISCORD_DESKTOP 
     ? (VencordNative.pluginHelpers?.PlatformEmulator as PluginNative<typeof import("./native")> | undefined)
     : undefined;
 
+const GatewayConnectionStore = findStoreLazy("GatewayConnectionStore");
+
+interface GatewaySocketLike {
+    presenceUpdate?: (status: string, since: number | null, activities: any[], afk: boolean) => void;
+    isConnected?: () => boolean;
+}
+
 let fastConnectTrapInstalled = false;
 let lastPresenceSignature = "";
+let capturedGatewaySocket: GatewaySocketLike | null = null;
+let lastRealMainPresence: SidecarPresence | null = null;
+let mobileSidecarLive = false;
+let suppressSidecarForward = false;
+let sidecarWatchTimer: ReturnType<typeof setInterval> | null = null;
 
 interface BootSnapshot {
     platform: PlatformKey;
@@ -80,6 +89,23 @@ function detectHostPlatform(): DesktopPlatform | "web" {
     return "windows";
 }
 
+function sanitizeActivities(rawActivities: unknown): SidecarPresenceActivity[] {
+    if (!Array.isArray(rawActivities)) return [];
+    return rawActivities
+        .filter(a => a && typeof a.name === "string" && typeof a.type === "number")
+        .slice(0, 4)
+        .map(a => ({
+            name: a.name,
+            type: a.type,
+            ...(a.url ? { url: a.url } : {}),
+            ...(a.state ? { state: a.state } : {}),
+            ...(a.details ? { details: a.details } : {}),
+            ...(a.application_id ? { application_id: a.application_id } : {}),
+            ...(a.timestamps ? { timestamps: a.timestamps } : {}),
+            ...(a.assets ? { assets: a.assets } : {}),
+        }));
+}
+
 function readCurrentPresence(): SidecarPresence {
     try {
         const local = SelfPresenceStore?.getLocalPresence?.();
@@ -88,30 +114,83 @@ function readCurrentPresence(): SidecarPresence {
             rawStatus === "idle" || rawStatus === "dnd" || rawStatus === "invisible"
                 ? rawStatus
                 : "online";
-        const rawActivities = Array.isArray(local?.activities) ? local.activities : [];
-        const activities: SidecarPresenceActivity[] = rawActivities
-            .filter(a => a && typeof a.name === "string" && typeof a.type === "number")
-            .slice(0, 4)
-            .map(a => ({
-                name: a.name,
-                type: a.type,
-                ...(a.url ? { url: a.url } : {}),
-                ...(a.state ? { state: a.state } : {}),
-                ...(a.details ? { details: a.details } : {}),
-                ...(a.application_id ? { application_id: a.application_id } : {}),
-                ...(a.timestamps ? { timestamps: a.timestamps } : {}),
-                ...(a.assets ? { assets: a.assets } : {}),
-            }));
 
         return {
             status,
             since: typeof local?.since === "number" ? local.since : 0,
-            activities,
+            activities: sanitizeActivities(local?.activities),
             afk: Boolean(local?.afk),
         };
     } catch {
         return { status: "online", since: 0, activities: [], afk: false };
     }
+}
+
+function resolveGatewaySocket(): GatewaySocketLike | null {
+    if (capturedGatewaySocket && typeof capturedGatewaySocket.presenceUpdate === "function") {
+        return capturedGatewaySocket;
+    }
+    try {
+        const sock = GatewayConnectionStore?.getSocket?.();
+        if (sock && typeof sock.presenceUpdate === "function") {
+            capturedGatewaySocket = sock;
+            return sock;
+        }
+    } catch { /* ignore */ }
+    return null;
+}
+
+function refreshMainDesktopPresence(): void {
+    const sock = resolveGatewaySocket();
+    if (!sock || typeof sock.presenceUpdate !== "function") return;
+    try {
+        if (typeof sock.isConnected === "function" && !sock.isConnected()) return;
+    } catch { /* ignore */ }
+
+    const real = lastRealMainPresence ?? readCurrentPresence();
+    suppressSidecarForward = true;
+    try {
+        sock.presenceUpdate(real.status, real.since, real.activities, real.afk);
+    } catch { /* ignore */ } finally {
+        suppressSidecarForward = false;
+    }
+}
+
+function applySidecarStatusToMobileIdle(status: SidecarStatusSnapshot | null | undefined, forceRefresh = false): void {
+    const nextLive = Boolean(
+        status
+        && status.state === "connected"
+        && status.platform
+        && MOBILE_SIDECAR_PLATFORMS.has(status.platform)
+    );
+    if (nextLive !== mobileSidecarLive || (forceRefresh && nextLive)) {
+        mobileSidecarLive = nextLive;
+        refreshMainDesktopPresence();
+    }
+}
+
+function stopSidecarStatusWatcher(): void {
+    if (sidecarWatchTimer !== null) {
+        clearInterval(sidecarWatchTimer);
+        sidecarWatchTimer = null;
+    }
+}
+
+function startSidecarStatusWatcher(): void {
+    if (!Native || sidecarWatchTimer !== null) return;
+    sidecarWatchTimer = setInterval(async () => {
+        if (!Native) {
+            stopSidecarStatusWatcher();
+            return;
+        }
+        try {
+            const st = await Native.getSidecarStatus();
+            applySidecarStatusToMobileIdle(st);
+            if (!isSidecarPlatform(getSelectedPlatform()) && st.state === "disconnected") {
+                stopSidecarStatusWatcher();
+            }
+        } catch { /* ignore */ }
+    }, 1500);
 }
 
 function getLinkedConsoleConnections(): { playstation: string | null; xbox: string | null; } {
@@ -150,6 +229,7 @@ function SidecarTokenManager() {
     const currentUser = (() => {
         try { return UserStore?.getCurrentUser?.(); } catch { return null; }
     })();
+    const desktopRestartPending = resolveMainClientPlatform(selectedPlatform) !== getBootSnapshot().mainPlatform;
 
     const refreshNativeState = async () => {
         if (!Native) return;
@@ -160,7 +240,7 @@ function SidecarTokenManager() {
             ]);
             setStatus(nextStatus);
             setVaultList(nextVault);
-            syncConfiguredFlagFromVault(nextVault);
+            applySidecarStatusToMobileIdle(nextStatus);
         } catch { /* ignore */ }
     };
 
@@ -176,23 +256,30 @@ function SidecarTokenManager() {
 
     useEffect(() => {
         if (!Native || !sidecarTarget) return;
-        const timer = setInterval(() => { void refreshNativeState(); }, 2500);
+        const timer = setInterval(() => { void refreshNativeState(); }, 2000);
         return () => clearInterval(timer);
     }, [sidecarTarget]);
 
     if (!Native) {
         return (
             <Notice.Info>
-                The isolated sidecar Gateway and platform token validator require the Testcord Desktop app. On Web, Desktop/Web platform profiles work directly.
+                The isolated sidecar Gateway and platform token validator require the Testcord Desktop app. On Web, Desktop OS profiles work directly.
             </Notice.Info>
         );
     }
 
     if (!sidecarTarget || !profile) {
         return (
-            <Notice.Info>
-                Selected platform ({selectedPlatform === "native" ? "Native" : PLATFORM_INFOS[selectedPlatform].label}) runs directly through the main Chromium client — no separate platform token is needed. Select Android, iOS, VR, Xbox, or PlayStation above to configure a validated sidecar session.
-            </Notice.Info>
+            <Flex style={{ flexDirection: "column", gap: "8px" }}>
+                <Notice.Info>
+                    Selected platform ({selectedPlatform === "native" ? "Native" : PLATFORM_INFOS[selectedPlatform].label}) runs directly on the main Desktop client (<code>Discord Client</code>) — no separate platform token is needed. Select Web, Android, iOS, VR, Xbox, or PlayStation above to configure an isolated sidecar session.
+                </Notice.Info>
+                {desktopRestartPending && (
+                    <Notice.Warning>
+                        Desktop OS profile changed — restart Discord once so the main Desktop client applies {selectedPlatform === "native" ? "Native" : PLATFORM_INFOS[selectedPlatform].label}.
+                    </Notice.Warning>
+                )}
+            </Flex>
         );
     }
 
@@ -210,21 +297,22 @@ function SidecarTokenManager() {
                 setPasswordInput("");
                 setMfaTicket(null);
                 setMfaCode("");
+                const nextStatus = await Native.connectSidecar(sidecarTarget, readCurrentPresence());
+                applySidecarStatusToMobileIdle(nextStatus);
+                startSidecarStatusWatcher();
                 await refreshNativeState();
-                await Native.connectSidecar(sidecarTarget, readCurrentPresence());
-                await refreshNativeState();
-                const restartHint = profile.requiresMainWebForIcon
-                    ? " Restart Discord once so the main client switches to Web (Chrome) and stops hiding the green phone icon."
+                const hint = profile.requiresDesktopIdleForIcon
+                    ? " Sidecar Gateway is connecting now and will automatically keep Desktop idle on the wire so Discord shows the green mobile icon — no restart needed!"
                     : " Sidecar Gateway is connecting now — no restart needed!";
                 setFeedback({
                     kind: "ok",
-                    text: `Validated ${profile.label} session for ${res.username ?? res.userId ?? "your account"}.${restartHint}`,
+                    text: `Validated ${profile.label} session for ${res.username ?? res.userId ?? "your account"}.${hint}`,
                 });
             } else if (res.status === "captcha_required") {
                 setActiveTab("token");
                 setFeedback({
                     kind: "err",
-                    text: res.message ?? "Discord requested hCaptcha for password login. Switch to \"Validate Token\" and paste a token from your mobile/VR session.",
+                    text: res.message ?? "Discord requested hCaptcha for password login. Switch to \"Validate & Save Token\" and paste a token from a matching session.",
                 });
             } else {
                 setFeedback({ kind: "err", text: res.message ?? "Login failed." });
@@ -246,15 +334,16 @@ function SidecarTokenManager() {
                 setPasswordInput("");
                 setMfaTicket(null);
                 setMfaCode("");
+                const nextStatus = await Native.connectSidecar(sidecarTarget, readCurrentPresence());
+                applySidecarStatusToMobileIdle(nextStatus);
+                startSidecarStatusWatcher();
                 await refreshNativeState();
-                await Native.connectSidecar(sidecarTarget, readCurrentPresence());
-                await refreshNativeState();
-                const restartHint = profile.requiresMainWebForIcon
-                    ? " Restart Discord once so the main client switches to Web (Chrome) and shows the mobile icon."
-                    : " Sidecar Gateway is connecting now!";
+                const hint = profile.requiresDesktopIdleForIcon
+                    ? " Sidecar Gateway is connecting now and Desktop will auto-idle on the wire for the green mobile icon — no restart needed!"
+                    : " Sidecar Gateway is connecting now — no restart needed!";
                 setFeedback({
                     kind: "ok",
-                    text: `2FA verified & ${profile.label} session saved for ${res.username ?? res.userId ?? "your account"}.${restartHint}`,
+                    text: `2FA verified & ${profile.label} session saved for ${res.username ?? res.userId ?? "your account"}.${hint}`,
                 });
             } else {
                 setFeedback({ kind: "err", text: res.message ?? "2FA verification failed." });
@@ -277,19 +366,20 @@ function SidecarTokenManager() {
                 return;
             }
             setTokenInput("");
-            await refreshNativeState();
-            await Native.connectSidecar(sidecarTarget, readCurrentPresence());
+            const nextStatus = await Native.connectSidecar(sidecarTarget, readCurrentPresence());
+            applySidecarStatusToMobileIdle(nextStatus);
+            startSidecarStatusWatcher();
             await refreshNativeState();
 
             const mismatchWarn = currentUser?.id && res.userId && res.userId !== currentUser.id
                 ? ` Warning: this token belongs to ${res.username ?? res.userId}, not your currently signed-in account (${currentUser.username}).`
                 : "";
-            const restartHint = profile.requiresMainWebForIcon
-                ? " Restart Discord once so the main client switches to Web (Chrome) and shows the green mobile icon."
-                : " Sidecar Gateway is connecting now!";
+            const hint = profile.requiresDesktopIdleForIcon
+                ? " Sidecar Gateway is connecting now and Desktop will auto-idle on the wire for the green mobile icon — no restart needed!"
+                : " Sidecar Gateway is connecting now — no restart needed!";
             setFeedback({
                 kind: "ok",
-                text: `Validated ${res.tokenType === "bearer" ? "OAuth2 Bearer" : "User"} token for ${res.username ?? res.userId ?? "account"} as ${profile.label}.${restartHint}${mismatchWarn}`,
+                text: `Validated ${res.tokenType === "bearer" ? "OAuth2 Bearer" : "User"} token for ${res.username ?? res.userId ?? "account"} as ${profile.label}.${hint}${mismatchWarn}`,
             });
         } catch (err: any) {
             setFeedback({ kind: "err", text: err?.message ?? "Validation request failed." });
@@ -303,6 +393,8 @@ function SidecarTokenManager() {
         try {
             const next = await Native.connectSidecar(sidecarTarget, readCurrentPresence());
             setStatus(next);
+            applySidecarStatusToMobileIdle(next);
+            startSidecarStatusWatcher();
             setFeedback({
                 kind: next.lastError ? "err" : "info",
                 text: next.lastError ?? `Connecting ${profile.label} sidecar Gateway...`,
@@ -317,7 +409,8 @@ function SidecarTokenManager() {
         try {
             const next = await Native.disconnectSidecar();
             setStatus(next);
-            setFeedback({ kind: "info", text: "Sidecar Gateway disconnected." });
+            applySidecarStatusToMobileIdle(next);
+            setFeedback({ kind: "info", text: "Sidecar Gateway disconnected. Desktop presence restored." });
         } finally {
             setBusy(false);
         }
@@ -346,8 +439,17 @@ function SidecarTokenManager() {
             </Heading>
 
             <Paragraph>
-                Your main Desktop login stays completely isolated ({profile.requiresMainWebForIcon ? "switches to Web (Chrome) once a token is saved so Desktop never hides the mobile phone icon" : "stays 100% Native Desktop"}). The Node sidecar opens a clean Gateway-only socket with authentic {profile.label} headers and zero browser/Electron headers.
+                Your main Desktop login stays 100% Native <code>Discord Client</code> (messages always load and your Desktop token is never revoked).{" "}
+                {profile.requiresDesktopIdleForIcon
+                    ? "While this mobile sidecar is connected, Desktop automatically reports idle on the wire so Discord shows the green mobile phone icon — no restart needed!"
+                    : `The Node sidecar opens an isolated Gateway-only socket with authentic ${profile.label} headers — no restart needed!`}
             </Paragraph>
+
+            {desktopRestartPending && (
+                <Notice.Warning>
+                    You previously booted with a spoofed Desktop OS profile. Restart Discord once to return the main client to Native Desktop.
+                </Notice.Warning>
+            )}
 
             <Paragraph>
                 <strong>Sidecar status:</strong> {statusLabel}
@@ -356,6 +458,12 @@ function SidecarTokenManager() {
                 {savedEntry
                     ? `${savedEntry.tokenType === "bearer" ? "OAuth2 Bearer" : "User"} (${savedEntry.username ?? savedEntry.userId ?? "validated"})`
                     : "None"}
+                {profile.requiresDesktopIdleForIcon && (
+                    <>
+                        {" | "}
+                        <strong>Desktop auto-idle:</strong> {mobileSidecarLive ? "Active" : "Standby"}
+                    </>
+                )}
             </Paragraph>
 
             {isActiveHere && status?.lastError && (
@@ -400,7 +508,7 @@ function SidecarTokenManager() {
                         type="password"
                         value={passwordInput}
                         onChange={setPasswordInput}
-                        placeholder="Discord password (sent directly to discord.com/api/v9/auth/login with clean mobile/VR headers)"
+                        placeholder={`Discord password (sent directly to discord.com/api/v9/auth/login with ${profile.label} headers)`}
                         disabled={busy || Boolean(mfaTicket)}
                     />
                     {mfaTicket && (
@@ -508,20 +616,29 @@ function SidecarTokenManager() {
 const settings = definePluginSettings({
     plateforme: {
         type: OptionType.SELECT,
-        description: "The platform to emulate. Desktop/Web spoof the main client; Mobile/VR/Console use the isolated sidecar Gateway so your main Desktop login is never revoked.",
-        restartNeeded: true,
+        description: "The platform to emulate. Windows/Linux/macOS spoof the main Desktop client; Web, Android, iOS, VR, Xbox, and PlayStation run on the isolated sidecar Gateway so your main Desktop login is never revoked.",
         options: [
             { label: "Native (Host Default — No Spoof)", value: "native", default: true },
             { label: "Windows (Desktop)", value: "windows" },
             { label: "Linux (Desktop)", value: "linux" },
             { label: "macOS (Desktop)", value: "macos" },
-            { label: "Web (Chrome)", value: "web" },
-            { label: "Android (Mobile — Validated Sidecar + Main Web)", value: "android" },
-            { label: "iOS / iPhone (Mobile — Validated Sidecar + Main Web)", value: "mobile" },
+            { label: "Web (Chrome — Validated Sidecar)", value: "web" },
+            { label: "Android (Mobile — Validated Sidecar + Desktop Auto-Idle)", value: "android" },
+            { label: "iOS / iPhone (Mobile — Validated Sidecar + Desktop Auto-Idle)", value: "mobile" },
             { label: "VR Headset (Meta Quest — Validated Sidecar)", value: "vr" },
             { label: "Xbox (Console — OAuth2 Bearer / Experimental Sidecar)", value: "xbox" },
             { label: "PlayStation (Console — OAuth2 Bearer / Experimental Sidecar)", value: "playstation" }
         ],
+        onChange(newValue: string) {
+            const next = normalizePlatformKey(newValue);
+            syncNativeHeaderProfile(next);
+            if (isSidecarPlatform(next)) {
+                void syncVaultAndStartSidecar(next);
+            } else {
+                stopSidecarStatusWatcher();
+                void disconnectSidecarAndRestoreDesktop();
+            }
+        },
     },
     sidecarPanel: {
         type: OptionType.COMPONENT,
@@ -543,38 +660,15 @@ const settings = definePluginSettings({
             { label: "High (+ referrer + full normalization)", value: "high" }
         ]
     },
-    // Internal non-secret CSV of sidecar platforms that currently have a validated
-    // token in the encrypted native vault (e.g. "android,vr"). Used synchronously
-    // at StartAt.Init so Mobile picks switch the main client to Web without async races.
-    sidecarConfiguredPlatforms: {
-        type: OptionType.STRING,
-        description: "Internal non-secret list of sidecar platforms configured in the encrypted vault.",
-        default: "",
-        hidden: true,
-    },
 });
-
-function syncConfiguredFlagFromVault(summary: VaultPlatformSummary[]): void {
-    try {
-        const nextCsv = serializeConfiguredSidecarSet(summary.map(v => v.platform));
-        if (settings.store.sidecarConfiguredPlatforms !== nextCsv) {
-            settings.store.sidecarConfiguredPlatforms = nextCsv;
-        }
-    } catch { /* ignore */ }
-}
 
 function getSelectedPlatform(): PlatformKey {
     return normalizePlatformKey(settings.store.plateforme);
 }
 
-function hasConfiguredSidecarFlag(platform: PlatformKey): boolean {
-    if (!isSidecarPlatform(platform)) return false;
-    return parseConfiguredSidecarSet(settings.store.sidecarConfiguredPlatforms).has(platform);
-}
-
 function captureBootSnapshot(): BootSnapshot {
     const platform = getSelectedPlatform();
-    const mainPlatform = resolveMainClientPlatform(platform, hasConfiguredSidecarFlag(platform));
+    const mainPlatform = resolveMainClientPlatform(platform);
     bootSnapshot = {
         platform,
         mainPlatform,
@@ -617,41 +711,62 @@ function syncNativeHeaderProfile(platform: PlatformKey): void {
     } catch { /* ignore */ }
 }
 
-async function syncVaultAndStartSidecar(): Promise<void> {
+async function disconnectSidecarAndRestoreDesktop(): Promise<void> {
+    applySidecarStatusToMobileIdle(null);
     if (!Native) return;
     try {
-        const summary = await Native.getVaultSummary();
-        syncConfiguredFlagFromVault(summary);
-
-        const snap = getBootSnapshot();
-        if (!isSidecarPlatform(snap.platform)) {
-            await Native.disconnectSidecar();
-            return;
-        }
-
-        const hasToken = summary.some(entry => entry.platform === snap.platform);
-        if (!hasToken) {
-            await Native.disconnectSidecar();
-            return;
-        }
-
-        const presence = readCurrentPresence();
-        lastPresenceSignature = JSON.stringify(presence);
-        await Native.connectSidecar(snap.platform, presence);
+        await Native.disconnectSidecar();
     } catch { /* ignore */ }
 }
 
-function pushPresenceToSidecar(): void {
+async function syncVaultAndStartSidecar(targetOverride?: PlatformKey): Promise<void> {
     if (!Native) return;
-    const snap = getBootSnapshot();
-    if (!isSidecarPlatform(snap.platform)) return;
-    const presence = readCurrentPresence();
+    try {
+        const target = targetOverride ?? getSelectedPlatform();
+        const summary = await Native.getVaultSummary();
+
+        if (!isSidecarPlatform(target)) {
+            stopSidecarStatusWatcher();
+            await disconnectSidecarAndRestoreDesktop();
+            return;
+        }
+
+        const hasToken = summary.some(entry => entry.platform === target);
+        if (!hasToken) {
+            stopSidecarStatusWatcher();
+            await disconnectSidecarAndRestoreDesktop();
+            return;
+        }
+
+        const existing = await Native.getSidecarStatus();
+        if (existing.platform === target && (existing.state === "connected" || existing.state === "connecting")) {
+            applySidecarStatusToMobileIdle(existing, true);
+            startSidecarStatusWatcher();
+            return;
+        }
+
+        const presence = lastRealMainPresence ?? readCurrentPresence();
+        lastPresenceSignature = JSON.stringify(presence);
+        const nextStatus = await Native.connectSidecar(target, presence);
+        applySidecarStatusToMobileIdle(nextStatus, true);
+        startSidecarStatusWatcher();
+    } catch { /* ignore */ }
+}
+
+function pushPresenceObjectToSidecar(presence: SidecarPresence): void {
+    if (!Native) return;
+    const target = getSelectedPlatform();
+    if (!isSidecarPlatform(target)) return;
     const sig = JSON.stringify(presence);
     if (sig === lastPresenceSignature) return;
     lastPresenceSignature = sig;
     try {
         void Native.updateSidecarPresence(presence);
     } catch { /* ignore */ }
+}
+
+function pushPresenceToSidecar(): void {
+    pushPresenceObjectToSidecar(readCurrentPresence());
 }
 
 function neutralizeFastConnectSocket(fastConnect: { ws?: Record<string, any>; } | null | undefined): void {
@@ -745,14 +860,14 @@ function formatPlatformSummary(platform: PlatformKey, aggressiveSpoofing: boolea
 export default definePlugin({
     id: "PlatformEmulator",
     name: "PlatformEmulator",
-    description: "PlatformEmulator lets you emulate Desktop/Web directly or run an isolated validated sidecar Gateway for Android, iOS, VR, Xbox, and PlayStation without revoking your main Desktop session. (dx maintains it, dont ask x2b for support with this)",
+    description: "PlatformEmulator lets you emulate Desktop OS directly or run an isolated validated sidecar Gateway for Web, Android, iOS, VR, Xbox, and PlayStation without revoking your main Desktop session. (dx maintains it, dont ask x2b for support with this)",
     tags: ["Privacy", "Utility"],
     authors: [TestcordDevs.sirphantom89, TestcordDevs.x2b],
     startAt: StartAt.Init,
     settings,
     settingsAboutComponent: () => (
         <Notice.Info>
-            Desktop &amp; Web profiles align the main Chromium client directly. Android, iOS, VR, Xbox, and PlayStation use an isolated Node sidecar Gateway with their own validated platform token so your main Desktop login is never sent mismatched headers or revoked.
+            Windows, Linux, and macOS spoof the main Desktop client directly (keeping <code>Discord Client</code>). Web, Android, iOS, VR, Xbox, and PlayStation keep your main Desktop client 100% Native and run on an isolated Node sidecar Gateway with their own validated token so messages always load and your Desktop login is never revoked.
         </Notice.Info>
     ),
     patches: [
@@ -776,15 +891,14 @@ export default definePlugin({
                     match: /(?<="\[IDENTIFY\]"\);let \i=\{.{0,100}?\bproperties:)\i(?=[,}])/,
                     replace: "$self.buildIdentifyProperties($&)"
                 },
-                {
-                    match: /let (\i)=void 0!==(\i)\?\2:(\i);(\i\.\i\.isDiscordGatewayPlaintextSet\(\))&&\(\1=\3\)/,
-                    replace: "let $1=void 0!==$2?$2:$3;($4||$self.shouldUseJsonGatewayEncoding())&&($1=$3)"
-                },
-                {
-                    match: /static canUse\(\)\{return ([^}]+)\}getAlgorithm\(\)\{return"zstd-stream"\}/,
-                    replace: "static canUse(){return !$self.shouldAvoidNativeZstd()&&($1)}getAlgorithm(){return\"zstd-stream\"}"
-                },
             ]
+        },
+        {
+            find: "_doIdentify(){",
+            replacement: {
+                match: /presenceUpdate\((\i),(\i),(\i),(\i)\)\{this\.send\((\i\.PRESENCE_UPDATE),\{status:\1,since:\2,activities:\3,afk:\4\}\)\}/,
+                replace: "presenceUpdate($1,$2,$3,$4){this.send($5,$self.transformMainPresence(this,$1,$2,$3,$4))}"
+            }
         }
     ],
     flux: {
@@ -826,15 +940,14 @@ export default definePlugin({
         }
         // If Discord is already connected (e.g. plugin toggled on after boot), start sidecar now.
         if (isSidecarPlatform(snap.platform)) {
-            void syncVaultAndStartSidecar();
+            void syncVaultAndStartSidecar(snap.platform);
         }
     },
     stop() {
         uninstallFastConnectGuard();
+        stopSidecarStatusWatcher();
         syncNativeHeaderProfile("native");
-        try {
-            void Native?.disconnectSidecar?.();
-        } catch { /* ignore */ }
+        void disconnectSidecarAndRestoreDesktop();
     },
     applySuperProperties(properties: Record<string, any>): Record<string, any> {
         if (!shouldPatchSuperProperties()) return properties;
@@ -843,11 +956,49 @@ export default definePlugin({
     buildIdentifyProperties(baseProperties: Record<string, any> = {}): Record<string, any> {
         return buildCoherentProperties(baseProperties);
     },
-    shouldUseJsonGatewayEncoding(): boolean {
-        return isSpoofingActive() && shouldUseJsonGatewayEncoding(getEffectiveMainPlatform());
+    transformMainPresence(
+        socket: GatewaySocketLike | null,
+        status: string,
+        since: number | null,
+        activities: any[],
+        afk: boolean
+    ): { status: string; since: number | null; activities: any[]; afk: boolean; } {
+        if (socket && typeof socket.presenceUpdate === "function") {
+            capturedGatewaySocket = socket;
+        }
+
+        const normalizedStatus: SidecarPresence["status"] =
+            status === "idle" || status === "dnd" || status === "invisible"
+                ? status
+                : "online";
+
+        lastRealMainPresence = {
+            status: normalizedStatus,
+            since: typeof since === "number" ? since : 0,
+            activities: sanitizeActivities(activities),
+            afk: Boolean(afk),
+        };
+
+        if (!suppressSidecarForward) {
+            pushPresenceObjectToSidecar(lastRealMainPresence);
+        }
+
+        // Only while a Mobile (Android/iOS) sidecar is actively connected AND Desktop is
+        // "online", report Desktop as auto-idle on the wire so Discord aggregates
+        // { desktop: "idle", mobile: "online" } into the green mobile phone icon.
+        if (mobileSidecarLive && normalizedStatus === "online") {
+            return {
+                status: "idle",
+                since: Date.now(),
+                activities,
+                afk: true,
+            };
+        }
+
+        return { status, since, activities, afk };
     },
-    shouldAvoidNativeZstd(): boolean {
-        return isSpoofingActive() && shouldAvoidNativeZstd(getEffectiveMainPlatform());
+    applySidecarStatus(status: SidecarStatusSnapshot | null | undefined): void {
+        applySidecarStatusToMobileIdle(status);
     },
     closeFastConnect(fastConnect: { ws?: Record<string, any>; } | null | undefined) {
         neutralizeFastConnectSocket(fastConnect);
@@ -858,7 +1009,7 @@ export default definePlugin({
             description: "Display the active main-client spoof profile, sidecar Gateway status, and linked console accounts.",
             execute: async (_args, ctx) => {
                 const snap = getBootSnapshot();
-                const pendingPlatform = getSelectedPlatform();
+                const activeSelected = getSelectedPlatform();
                 const pendingAggressive = Boolean(settings.store.aggressiveSpoofing);
                 const pendingLevel = String(settings.store.aggressiveLevel ?? "medium");
                 const host = detectHostPlatform();
@@ -868,8 +1019,8 @@ export default definePlugin({
                     ? `Native (${host})`
                     : formatPlatformSummary(snap.mainPlatform, snap.aggressiveSpoofing, snap.aggressiveLevel);
 
-                lines.push(`**Selected profile:** ${formatPlatformSummary(snap.platform, snap.aggressiveSpoofing, snap.aggressiveLevel)}`);
-                lines.push(`**Main client identity:** ${mainLabel}${MOBILE_SIDECAR_PLATFORMS.has(snap.platform) && snap.mainPlatform === "web" ? " (Web mode so Desktop does not hide the mobile icon)" : ""}`);
+                lines.push(`**Selected profile:** ${formatPlatformSummary(activeSelected, snap.aggressiveSpoofing, snap.aggressiveLevel)}`);
+                lines.push(`**Main client identity:** ${mainLabel}${mobileSidecarLive ? " (Desktop auto-idle active for mobile phone icon)" : ""}`);
 
                 if (Native) {
                     try {
@@ -877,7 +1028,8 @@ export default definePlugin({
                             Native.getSidecarStatus(),
                             Native.getVaultSummary(),
                         ]);
-                        if (isSidecarPlatform(snap.platform) || sidecarStatus.platform) {
+                        applySidecarStatusToMobileIdle(sidecarStatus);
+                        if (isSidecarPlatform(activeSelected) || sidecarStatus.platform) {
                             const errSuffix = sidecarStatus.lastError ? ` — ${sidecarStatus.lastError}` : "";
                             lines.push(
                                 `**Sidecar Gateway:** ${sidecarStatus.state}`
@@ -893,16 +1045,19 @@ export default definePlugin({
                     } catch { /* ignore */ }
                 }
 
-                if (CONSOLE_SIDECAR_PLATFORMS.has(snap.platform) || CONSOLE_SIDECAR_PLATFORMS.has(pendingPlatform)) {
+                if (CONSOLE_SIDECAR_PLATFORMS.has(activeSelected)) {
                     const linked = getLinkedConsoleConnections();
                     lines.push(`**Linked consoles:** PlayStation (${linked.playstation ?? "not linked"}), Xbox (${linked.xbox ?? "not linked"})`);
                 }
 
-                const hasPendingChange = pendingPlatform !== snap.platform
-                    || pendingAggressive !== snap.aggressiveSpoofing
-                    || pendingLevel !== snap.aggressiveLevel;
-                if (hasPendingChange) {
-                    lines.push(`**Pending after restart:** ${formatPlatformSummary(pendingPlatform, pendingAggressive, pendingLevel)}`);
+                const pendingMain = resolveMainClientPlatform(activeSelected);
+                const hasPendingMainChange = pendingMain !== snap.mainPlatform
+                    || (DESKTOP_PLATFORMS.has(pendingMain) && (
+                        pendingAggressive !== snap.aggressiveSpoofing
+                        || pendingLevel !== snap.aggressiveLevel
+                    ));
+                if (hasPendingMainChange) {
+                    lines.push(`**Pending main-client change after restart:** ${formatPlatformSummary(activeSelected, pendingAggressive, pendingLevel)}`);
                 }
 
                 sendBotMessage(ctx.channel.id, {

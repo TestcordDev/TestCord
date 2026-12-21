@@ -82,6 +82,13 @@ export function buildCleanPlatformHeaders(
         "Accept-Encoding": "gzip, deflate",
     };
 
+    if (profile.origin) {
+        headers.Origin = profile.origin;
+        headers.Referer = `${profile.origin}/`;
+        if (profile.secChUa) headers["Sec-CH-UA"] = profile.secChUa;
+        if (profile.secChUaPlatform) headers["Sec-CH-UA-Platform"] = profile.secChUaPlatform;
+        headers["Sec-CH-UA-Mobile"] = "?0";
+    }
     if (opts?.hasJsonBody) {
         headers["Content-Type"] = "application/json";
     }
@@ -838,21 +845,22 @@ export class SidecarGatewayClient {
             const hostHeader = (isTls && port === 443) || (!isTls && port === 80)
                 ? url.hostname
                 : `${url.hostname}:${port}`;
-            // Clean native mobile/VR/embedded Upgrade headers — ZERO Origin, Referer,
-            // Sec-Fetch-*, or Sec-CH-UA* browser headers.
-            const upgradeReq = [
+            // Web (Chrome) includes Origin: https://discord.com; native mobile/VR/embedded
+            // profiles send ZERO Origin, Referer, Sec-Fetch-*, or Sec-CH-UA* browser headers.
+            const upgradeLines = [
                 `GET ${pathWithQuery} HTTP/1.1`,
                 `Host: ${hostHeader}`,
                 "Upgrade: websocket",
                 "Connection: Upgrade",
                 `Sec-WebSocket-Key: ${wsKey}`,
                 "Sec-WebSocket-Version: 13",
+                ...(profile.origin ? [`Origin: ${profile.origin}`] : []),
                 `User-Agent: ${profile.userAgent}`,
                 "Accept-Encoding: gzip",
                 "",
                 "",
-            ].join("\r\n");
-            sock.write(upgradeReq);
+            ];
+            sock.write(upgradeLines.join("\r\n"));
         };
 
         if (isTls) {

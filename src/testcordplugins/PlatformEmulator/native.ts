@@ -137,11 +137,6 @@ function getVaultToken(platform: SidecarPlatform): { token: string; record: Stor
     return { token, record };
 }
 
-function vaultHasPlatformToken(platform: PlatformKey): boolean {
-    if (!isSidecarPlatform(platform)) return false;
-    return getVaultToken(platform) !== null;
-}
-
 function saveVaultToken(
     platform: SidecarPlatform,
     token: string,
@@ -258,12 +253,14 @@ function installHeaderSync() {
 
     activePlatform = getConfiguredSpoofPlatform();
 
-    // Always install once so a renderer soft-reload (Ctrl+R) or sidecar token
-    // validation can update header routing without restarting Electron main.
+    // Always install once so a renderer soft-reload (Ctrl+R) updates header
+    // routing without restarting Electron main. Only Desktop-to-Desktop picks
+    // (windows/linux/macos) rewrite main Electron headers; Web/Mobile/VR/Console
+    // keep main Electron 100% Native so the Desktop token is never revoked.
     // Uses <all_urls> because Testcord's webRequest multiplexer only expands
     // <all_urls> to match wss:// Gateway upgrades.
     session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["<all_urls>"] }, (details, callback) => {
-        const mainPlatform = resolveMainClientPlatform(activePlatform, vaultHasPlatformToken(activePlatform));
+        const mainPlatform = resolveMainClientPlatform(activePlatform);
         if (mainPlatform === "native" || mainPlatform === hostPlatform) {
             return callback({ requestHeaders: details.requestHeaders });
         }
@@ -324,7 +321,7 @@ export async function validateAndSaveToken(
         return {
             ok: false,
             platform: "android",
-            error: "Token validation is only needed for Mobile, VR, Xbox, or PlayStation platforms.",
+            error: "Token validation is only needed for Web, Android, iOS, VR, Xbox, or PlayStation platforms.",
         };
     }
 
@@ -369,7 +366,7 @@ export async function loginForPlatform(
         return {
             status: "error",
             platform: "android",
-            message: "Platform login is only used for Android, iOS, or VR.",
+            message: "Platform login is only used for Web, Android, iOS, or VR.",
         };
     }
 
@@ -409,7 +406,7 @@ export async function submitPlatformMfa(
         return {
             status: "error",
             platform: "android",
-            message: "MFA verification is only used for Android, iOS, or VR.",
+            message: "MFA verification is only used for Web, Android, iOS, or VR.",
         };
     }
 
