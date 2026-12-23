@@ -1101,6 +1101,26 @@ function useProfileEffectClock(
     return { stop, reset, ticking: tickingRef };
 }
 
+interface ChannelListAnchor {
+    id: string;
+    section: number;
+    offsetTop: number;
+    items: readonly { anchorId?: string; section: number; offsetTop: number; }[];
+}
+
+function useChannelListScrollAnchor(scrollerRef: React.RefObject<HTMLDivElement | null>, anchor: ChannelListAnchor | null) {
+    React.useLayoutEffect(() => {
+        const scroller = scrollerRef.current;
+        if (!anchor || !scroller?.scrollTop) return;
+
+        const item = anchor.items.find(item => item.section === anchor.section && item.anchorId === anchor.id)
+            ?? anchor.items.find(item => item.anchorId === anchor.id);
+        if (item && item.offsetTop !== anchor.offsetTop) {
+            scroller.scrollTop += item.offsetTop - anchor.offsetTop;
+        }
+    }, [anchor?.items]);
+}
+
 export default definePlugin({
     id: "HoverPerformance",
     name: "HoverPerformance",
@@ -1112,6 +1132,7 @@ export default definePlugin({
     _useProfileEffectClock: useProfileEffectClock,
     _injectPopoutStyles: injectPopoutStyles,
     _shouldSkipPopoutStylesheet: shouldSkipPopoutStylesheet,
+    useChannelListScrollAnchor,
 
     start() {
         startStylesheetConsolidation();
@@ -1615,6 +1636,25 @@ export default definePlugin({
                 match: /function (\i)\((\i),(\i)\)\{let (\i)=(\(function\(\i\)\{switch\(\i\)\{case \i\.clD\.ONLINE:return \i\.A\.unsafe_rawColors\.GREEN_NEW_38;.+?NEUTRAL_34\}\}\)\(\2\)\.resolve\(\{saturation:1\}\)\.hex\(\));return(\(0,\i\.a\)\(\3\?\?\4\)\?\?void 0)\}/,
                 replace: "let _vcStC=Object.create(null);function $1($2,$3){let $4=null!=$3?$3:(_vcStC[$2]??=(_vcStC[$2]=$5));return$6}",
             },
+        },
+
+        {
+            find: "listComputer:",
+            group: true,
+            replacement: [
+                {
+                    match: /scrollOffset:(\i\.offsetTop)-\i/,
+                    replace: "offsetTop:$1"
+                },
+                {
+                    match: /(\{\.\.\.(\i),listComputer:\i,forceUpdateOnChunkChange:\i,anchor:)(\i)(?=,isSidebarVisible:)/,
+                    replace: "$1$3&&{...$3,items:$2.items}"
+                },
+                {
+                    match: /!function\(\i\)\{let\{scrollerRef:\i,anchor:\i,getScrollerState:\i,listComputer:\i,getAnchorId:\i,totalHeight:\i\}=\i;.{0,470}?\},\[\i\]\)\}\(\{scrollerRef:(\i),anchor:(\i),getScrollerState:\i,listComputer:\i,getAnchorId:\i,totalHeight:\i\}\)/,
+                    replace: "$self.useChannelListScrollAnchor($1,$2)"
+                }
+            ]
         },
 
         // Chat ScrollManager (730276):
