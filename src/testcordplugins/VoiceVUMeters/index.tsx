@@ -143,7 +143,7 @@ interface Meter {
 
 const meters = new Map<string, Meter>();
 const subscribers = new Set<() => void>();
-const avatarSubscribers = new Set<() => void>();
+const pulseSubscribers = new Set<() => void>();
 // Remembered SSRC resolutions; getUserIdBySsrc can miss for a while in packed calls.
 const ssrcUserCache = new Map<number, string>();
 
@@ -180,8 +180,16 @@ interface MeterDom {
     height: number;
 }
 
+interface ScaleDom {
+    el: HTMLElement;
+    fullFrame: boolean;
+    lastScale: string;
+    lastFrameScale: string;
+}
+
 const meterDoms = new Map<string, Set<MeterDom>>();
 const meterDomByRoot = new WeakMap<HTMLElement, MeterDom>();
+const scaleDoms = new Map<string, Set<ScaleDom>>();
 let frameId: number | undefined;
 let domResize: ResizeObserver | undefined;
 
@@ -190,7 +198,7 @@ const debugState = (globalThis as { __vumDebug?: Record<string, number>; }).__vu
 
 // The loop stays parked while nothing is mounted or the tab is hidden
 function ensureFrameLoop() {
-    if (frameId === undefined && (meterDoms.size || avatarSubscribers.size) && meters.size && !document.hidden) {
+    if (frameId === undefined && (meterDoms.size || scaleDoms.size || pulseSubscribers.size) && meters.size && !document.hidden) {
         frameId = requestAnimationFrame(frameTick);
     }
 }
@@ -209,6 +217,59 @@ function onVisibilityChange() {
 
 function peakColor(peak: number) {
     return peak > 0.995 ? "#ef4444" : peak > 0.916 ? "#ffa500" : "#d3d3d3";
+}
+
+function computeAvatarScale(meter: Meter | undefined): number {
+    if (!settings.store.animateAvatars || !meter) return 1;
+    return Math.round((1 + meter.avatar) * 1000) / 1000;
+}
+
+function computeFrameScale(meter: Meter | undefined, fullFrame: boolean): number {
+    if (!fullFrame || !meter) return 1;
+    return Math.round((1 + 0.15 * Math.min(1, meter.avatar / 0.12)) * 1000) / 1000;
+}
+
+function writeScaleDom(meter: Meter | undefined, dom: ScaleDom) {
+    const scale = String(computeAvatarScale(meter));
+    if (dom.lastScale !== scale) {
+        dom.lastScale = scale;
+        dom.el.style.setProperty("--vc-voice-vu-scale", scale);
+    }
+    if (dom.fullFrame) {
+        const frameScale = String(computeFrameScale(meter, true));
+        if (dom.lastFrameScale !== frameScale) {
+            dom.lastFrameScale = frameScale;
+            dom.el.style.setProperty("--vc-voice-vu-frame-scale", frameScale);
+        }
+    } else if (dom.lastFrameScale) {
+        dom.lastFrameScale = "";
+        dom.el.style.removeProperty("--vc-voice-vu-frame-scale");
+    }
+}
+
+function syncAllScaleDoms() {
+    for (const [userId, doms] of scaleDoms) {
+        const meter = meters.get(userId);
+        for (const dom of doms) writeScaleDom(meter, dom);
+    }
+}
+
+function attachScaleDom(userId: string, dom: ScaleDom) {
+    let set = scaleDoms.get(userId);
+    if (!set) {
+        set = new Set();
+        scaleDoms.set(userId, set);
+    }
+    set.add(dom);
+    writeScaleDom(meters.get(userId), dom);
+    ensureFrameLoop();
+}
+
+function detachScaleDom(userId: string, dom: ScaleDom) {
+    const set = scaleDoms.get(userId);
+    if (!set) return;
+    set.delete(dom);
+    if (!set.size) scaleDoms.delete(userId);
 }
 
 function writeMeterDom(meter: Meter, dom: MeterDom) {
@@ -250,7 +311,10 @@ const settings = definePluginSettings({
     animateAvatars: {
         type: OptionType.BOOLEAN,
         description: "Resize avatars with speaking volume. With Reduce Motion on, only avatars animate.",
-        default: true
+        default: true,
+        onChange() {
+            syncAllScaleDoms();
+        }
     },
     showBars: {
         type: OptionType.BOOLEAN,
@@ -260,7 +324,10 @@ const settings = definePluginSettings({
     fullFrame: {
         type: OptionType.BOOLEAN,
         description: "Grow the avatar from its contained resting size toward filling the entire tile as speaking volume increases.",
-        default: false
+        default: false,
+        onChange() {
+            syncAllScaleDoms();
+        }
     },
     includeCamera: {
         type: OptionType.BOOLEAN,
@@ -409,7 +476,13 @@ function dropMeter(userId: string) {
     if (!meter) return;
 
     meters.delete(userId);
-    for (const subscriber of avatarSubscribers) subscriber();
+    const doms = scaleDoms.get(userId);
+    if (doms) {
+        for (const dom of doms) writeScaleDom(undefined, dom);
+    }
+    if (meter.pulses.length) {
+        for (const subscriber of pulseSubscribers) subscriber();
+    }
     if (!meter.tap) return;
 
     if (meter.ownsInput) {
@@ -850,6 +923,7 @@ if (typeof window !== "undefined") {
 function advanceEnvelopes(now: number) {
     const { floorDb } = settings.store;
     const perfNow = performance.now();
+    let pulsesChanged = false;
     for (const [userId, meter] of meters) {
         let avatarLevel: number;
         if (meter.tap) {
@@ -871,7 +945,6 @@ function advanceEnvelopes(now: number) {
             noteActive(meter, Math.max(rmsLeft, rmsRight), now);
         } else {
             const heard = isHeard(userId);
-            avatarLevel = heard ? meter.amplitude : 0;
             let linear = meter.amplitude;
             // stats can miss a flagged speaker (unmapped SSRC), so synthesize a
             // nominal level to keep the meter and the speaking ring in agreement
@@ -881,6 +954,7 @@ function advanceEnvelopes(now: number) {
                     linear = 0.32 + 0.1 * Math.sin(perfNow / 110 + userId.length * 1.7 + (userId.charCodeAt(0) % 7));
                 }
             }
+            avatarLevel = heard ? linear : 0;
 
             const value = heard ? normalize(linear, floorDb) : 0;
             // received audio counts as activity even before Discord's speaking flag arrives
@@ -892,27 +966,41 @@ function advanceEnvelopes(now: number) {
         }
         const target = 0.12 * Math.sqrt(Math.max(0, Math.min(1, (avatarLevel - 0.01) / 0.24)));
         const firstPulse = meter.pulses[0];
-        if (firstPulse && now - firstPulse.at >= 520) meter.pulses = meter.pulses.filter(pulse => now - pulse.at < 520);
+        if (firstPulse && now - firstPulse.at >= 520) {
+            meter.pulses = meter.pulses.filter(pulse => now - pulse.at < 520);
+            pulsesChanged = true;
+        }
         if (target >= 0.02 && target - meter.avatar >= 0.012 && now - meter.pulseAt >= 180) {
             meter.pulses = [...meter.pulses, { at: now, strength: target / 0.12 }];
             meter.pulseAt = now;
+            pulsesChanged = true;
         }
         const elapsed = Math.max(0, now - (meter.avatarAt || now));
         const tau = target > meter.avatar ? 60 : 200;
         meter.avatar = target + (meter.avatar - target) * Math.exp(-elapsed / tau);
         meter.avatarAt = now;
     }
+    if (pulsesChanged) {
+        for (const subscriber of pulseSubscribers) subscriber();
+    }
 }
 
 // Samples every level source, advances the envelopes and writes the bars
 function frameTick() {
     frameId = undefined;
-    if ((!meterDoms.size && !avatarSubscribers.size) || !meters.size || document.hidden) return;
+    if ((!meterDoms.size && !scaleDoms.size && !pulseSubscribers.size) || !meters.size || document.hidden) return;
 
     let writes = 0;
     try {
         advanceEnvelopes(Date.now());
-        for (const subscriber of avatarSubscribers) subscriber();
+
+        for (const [userId, doms] of scaleDoms) {
+            const meter = meters.get(userId);
+            for (const dom of doms) {
+                writeScaleDom(meter, dom);
+                writes++;
+            }
+        }
 
         for (const [userId, doms] of meterDoms) {
             const meter = meters.get(userId);
@@ -1073,34 +1161,47 @@ function MeterBar({ width, value, peak, showPeak, fillRef, peakRef }: {
 }
 
 const METER_SETTINGS = ["showPeak", "showBars"] as const;
-const TILE_SETTINGS = ["fullFrame", "includeCamera"] as const;
+const TILE_SETTINGS = ["animateAvatars", "fullFrame", "includeCamera"] as const;
 const AVATAR_SETTINGS = ["animateAvatars"] as const;
 const NO_PULSES: readonly SpeechPulse[] = [];
 
-function subscribeAvatars(listener: () => void) {
-    avatarSubscribers.add(listener);
+function setRef<T>(ref: React.Ref<T> | undefined, value: T | null) {
+    if (typeof ref === "function") ref(value);
+    else if (ref && typeof ref === "object" && "current" in ref) {
+        (ref as React.MutableRefObject<T | null>).current = value;
+    }
+}
+
+function subscribePulses(listener: () => void) {
+    pulseSubscribers.add(listener);
     ensureFrameLoop();
-    return () => { avatarSubscribers.delete(listener); };
+    return () => { pulseSubscribers.delete(listener); };
 }
 
-function useAvatarScale(userId?: string) {
-    const { animateAvatars } = settings.use(AVATAR_SETTINGS);
-    return React.useSyncExternalStore(subscribeAvatars, () => {
-        const meter = userId ? meters.get(userId) : undefined;
-        if (!animateAvatars || !meter) return 1;
-        return Math.round((1 + meter.avatar) * 1000) / 1000;
-    });
-}
+const AnimatedAvatar = ErrorBoundary.wrap(({ userId, children }: { userId: string; children: React.ReactNode; }) => {
+    const domRef = React.useRef<{ userId: string; dom: ScaleDom; } | null>(null);
+    const attach = React.useCallback((el: HTMLSpanElement | null) => {
+        const prev = domRef.current;
+        if (prev) {
+            detachScaleDom(prev.userId, prev.dom);
+            domRef.current = null;
+        }
+        if (!el) return;
+        const dom: ScaleDom = { el, fullFrame: false, lastScale: "", lastFrameScale: "" };
+        domRef.current = { userId, dom };
+        attachScaleDom(userId, dom);
+    }, [userId]);
 
-const AnimatedAvatar = ErrorBoundary.wrap(({ userId, children }: { userId: string; children: React.ReactNode; }) => (
-    <span className="vc-voice-vu-avatar" style={{ "--vc-voice-vu-scale": useAvatarScale(userId) } as React.CSSProperties}>
-        {children}
-    </span>
-), { noop: true });
+    return (
+        <span ref={attach} className="vc-voice-vu-avatar">
+            {children}
+        </span>
+    );
+}, { noop: true });
 
 const SpeakingRings = ErrorBoundary.wrap(({ userId }: { userId?: string; }) => {
     const { animateAvatars } = settings.use(AVATAR_SETTINGS);
-    const pulses = React.useSyncExternalStore(subscribeAvatars, () =>
+    const pulses = React.useSyncExternalStore(subscribePulses, () =>
         animateAvatars && userId ? meters.get(userId)?.pulses ?? NO_PULSES : NO_PULSES
     );
     if (!pulses.length) return null;
@@ -1378,15 +1479,16 @@ export default definePlugin({
         {
             find: "VOICE_PANEL}}",
             replacement: {
-                match: /(?<=:null,)\(\i=\i\(\)\(\i\.\i,\{.{0,500}?style:\i\}\)\)(?=,\(\i=\(0,\i\.jsxs\))/,
-                replace: "$self.renderAvatar(arguments[0].user.id,$&)"
+                match: /(?<=:null,)\(\i=\i\(\)\(\i\.\i,\{.{0,220}?(\i)\.getAvatarURL.{0,350}?style:\i\}\)\)(?=,\(\i=\(0,\i\.jsxs\))/,
+                replace: "$self.renderAvatar($1.id,$&)"
             }
         },
         {
-            find: "data-selenium-video-tile",
+            // Anchor after the destructuring so USRBG's head-anchored patch never collides with us.
+            find: "\"data-selenium-video-tile\":",
             replacement: {
-                match: /function\((\i)\)\{/,
-                replace: "$&$1=$self.useTileProps($1);"
+                match: /(?<=let\{children:\i,className:(\i),style:(\i),noBorder:\i=!1,participantUserId:\i,ref:(\i)\}=(\i);)/,
+                replace: "({className:$1,style:$2,ref:$3}=$self.useTileProps($4,$1,$2,$3));"
             }
         },
         {
@@ -1427,33 +1529,82 @@ export default definePlugin({
         return <AnimatedAvatar userId={userId}>{children}</AnimatedAvatar>;
     },
 
-    useTileProps(props: { participantUserId?: string; className?: string; style?: React.CSSProperties; children?: React.ReactNode; }) {
-        const { fullFrame, includeCamera } = settings.use(TILE_SETTINGS);
+    useTileProps(
+        props: { participantUserId?: string; className?: string; style?: React.CSSProperties; children?: React.ReactNode; },
+        className?: string,
+        style?: React.CSSProperties,
+        ref?: React.Ref<HTMLDivElement>
+    ) {
+        const { animateAvatars, fullFrame, includeCamera } = settings.use(TILE_SETTINGS);
         const participant = getTileParticipant(props.children);
         const camera = includeCamera && participant?.type === ParticipantType.USER && participant.streamId != null;
         React.useEffect(() => {
             if (camera && !cameraStylesReady) {
-                setStyleClassNames(meterStyle, { videowrapper: tileClasses.videoWrapper });
-                cameraStylesReady = true;
+                const vw = tileClasses.videoWrapper;
+                if (vw) {
+                    setStyleClassNames(meterStyle, { videowrapper: vw });
+                    cameraStylesReady = true;
+                }
             }
         }, [camera]);
-        const scale = useAvatarScale(props.participantUserId);
         const avatar = useStateFromStores(
             [UserStore, VoiceStateStore, ChannelStore, ChannelRTCStore, GuildMemberStore],
             () => fullFrame ? fullVcPfp.getVoiceBackgroundStyles(props)?.["--full-res-avatar"] : undefined,
-            [fullFrame, props.participantUserId, props.className]
+            [fullFrame, props.participantUserId, className]
         );
-        return {
-            ...props,
-            className: classes(props.className, "vc-voice-vu-tile", fullFrame && avatar ? "vc-voice-vu-full-frame" : undefined, camera ? "vc-voice-vu-camera" : undefined),
-            style: {
-                ...props.style,
-                "--vc-voice-vu-scale": scale,
-                ...(avatar ? {
-                    "--full-res-avatar": avatar,
-                    "--vc-voice-vu-frame-scale": 1 + 0.15 * Math.min(1, (scale - 1) / 0.12)
-                } : {})
+        const userId = props.participantUserId;
+        const isFullFrame = !!(fullFrame && avatar);
+        const tileElRef = React.useRef<HTMLElement | null>(null);
+        const domRef = React.useRef<{ userId: string; dom: ScaleDom; } | null>(null);
+        const latestRef = React.useRef({ userId, isFullFrame, ref });
+        latestRef.current = { userId, isFullFrame, ref };
+
+        const syncTileScaleDom = React.useCallback((el: HTMLElement | null, uid: string | undefined, ff: boolean) => {
+            const prev = domRef.current;
+            if (prev) {
+                if (prev.dom.el === el && prev.userId === uid) {
+                    prev.dom.fullFrame = ff;
+                    writeScaleDom(meters.get(prev.userId), prev.dom);
+                    return;
+                }
+                detachScaleDom(prev.userId, prev.dom);
+                domRef.current = null;
             }
+            if (!el || !uid) return;
+            const dom: ScaleDom = { el, fullFrame: ff, lastScale: "", lastFrameScale: "" };
+            domRef.current = { userId: uid, dom };
+            attachScaleDom(uid, dom);
+        }, []);
+
+        React.useLayoutEffect(() => {
+            syncTileScaleDom(tileElRef.current, userId, isFullFrame);
+        }, [userId, isFullFrame, syncTileScaleDom]);
+
+        React.useLayoutEffect(() => () => {
+            const prev = domRef.current;
+            if (prev) {
+                detachScaleDom(prev.userId, prev.dom);
+                domRef.current = null;
+            }
+        }, []);
+
+        const mergedRef = React.useCallback((el: HTMLDivElement | null) => {
+            tileElRef.current = el;
+            syncTileScaleDom(el, latestRef.current.userId, latestRef.current.isFullFrame);
+            setRef(latestRef.current.ref, el);
+        }, [syncTileScaleDom]);
+
+        const animated = animateAvatars || isFullFrame || camera;
+        return {
+            className: classes(
+                className,
+                "vc-voice-vu-tile",
+                animated ? "vc-voice-vu-animated" : undefined,
+                isFullFrame ? "vc-voice-vu-full-frame" : undefined,
+                camera ? "vc-voice-vu-camera" : undefined
+            ),
+            style: avatar ? { ...style, "--full-res-avatar": avatar } as React.CSSProperties : style,
+            ref: mergedRef
         };
     },
 
@@ -1479,6 +1630,7 @@ export default definePlugin({
         domResize?.disconnect();
         domResize = undefined;
         meterDoms.clear();
+        scaleDoms.clear();
 
         dropAll();
         connection = null;

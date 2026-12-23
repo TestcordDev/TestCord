@@ -60,7 +60,7 @@ function load(name, exports) {
     vm.runInContext(code, sandbox);
     return { api: sandbox.test, sandbox, writes };
 }
-const vu = load('VoiceVUMeters', 'readChannel, readLevels, newMeter, meters, VoiceMeter, createWebMeter, syncSelfInput, dropAll, getPan, smooth, MeterBar, tick, readNativeLevels, readStreamLevels, setStreamAmplitude, syncDesktopMeters, isAudioActive, audioActiveUsers, advanceEnvelopes, setLastScan: value => { lastScanAt = value; }');
+const vu = load('VoiceVUMeters', 'readChannel, readLevels, newMeter, meters, VoiceMeter, createWebMeter, syncSelfInput, dropAll, dropMeter, getPan, smooth, MeterBar, tick, readNativeLevels, readStreamLevels, setStreamAmplitude, syncDesktopMeters, isAudioActive, audioActiveUsers, advanceEnvelopes, attachScaleDom, detachScaleDom, pulseSubscribers, computeAvatarScale, computeFrameScale, setLastScan: value => { lastScanAt = value; }');
 function tone(amp = .3) { return Float32Array.from({ length: 2048 }, (_, i) => amp * Math.sin(i * .1)); }
 const sound = tone();
 const silence = new Float32Array(2048);
@@ -87,6 +87,35 @@ check('Avatar motion follows volume with a 60 ms rise and a 200 ms return even w
     assert(meter.avatar < .0005);
     assert.equal(meter.pulses.length, 0);
     vu.api.settings.store.showBars = true;
+    vu.api.meters.clear();
+});
+check('Full Frame keeps its speaking scale when animateAvatars is off and writes directly to DOM without pulse churn', () => {
+    const meter = vu.api.newMeter(true);
+    vu.api.meters.set('alice', meter);
+    const props = new Map();
+    const el = { style: { setProperty: (k, v) => props.set(k, v), removeProperty: k => props.delete(k) } };
+    const dom = { el, fullFrame: true, lastScale: '', lastFrameScale: '' };
+    let pulseNotifies = 0;
+    const onPulse = () => { pulseNotifies++; };
+    vu.api.pulseSubscribers.add(onPulse);
+    vu.api.settings.store.animateAvatars = false;
+    vu.api.attachScaleDom('alice', dom);
+    assert.equal(props.get('--vc-voice-vu-scale'), '1');
+    assert.equal(props.get('--vc-voice-vu-frame-scale'), '1');
+    vu.api.advanceEnvelopes(1000);
+    vu.api.advanceEnvelopes(1100);
+    assert.equal(pulseNotifies, 0);
+    meter.amplitude = 1;
+    vu.api.advanceEnvelopes(1300);
+    assert.equal(vu.api.computeAvatarScale(meter), 1);
+    assert(vu.api.computeFrameScale(meter, true) > 1.1);
+    assert.equal(pulseNotifies, 1);
+    vu.api.dropMeter('alice');
+    assert.equal(props.get('--vc-voice-vu-scale'), '1');
+    assert.equal(props.get('--vc-voice-vu-frame-scale'), '1');
+    vu.api.detachScaleDom('alice', dom);
+    vu.api.pulseSubscribers.delete(onPulse);
+    vu.api.settings.store.animateAvatars = true;
     vu.api.meters.clear();
 });
 check('Scalar levels resolve SSRC identity rather than numeric array keys', () => {

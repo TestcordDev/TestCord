@@ -54,11 +54,11 @@
     mask-size: var(--vc-voice-vu-frame-size) var(--vc-voice-vu-frame-size);
 }
 
-.vc-voice-vu-tile[data-selenium-video-tile] {
+.vc-voice-vu-animated[data-selenium-video-tile] {
     overflow: visible !important; /* FullVCPFP clips the tile root; its content stays clipped below. */
 }
 
-.vc-voice-vu-tile:not([style*="--vc-pfp-hide-bg"]) > :first-child {
+.vc-voice-vu-animated:not([style*="--vc-pfp-hide-bg"]) > :first-child {
     overflow: hidden;
     border-radius: inherit;
 }
