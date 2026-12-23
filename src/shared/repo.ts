@@ -188,9 +188,6 @@ export function getRepoCommitUrl(hash: string, remote?: string | null): string {
 export function getRepoSourceUrl(folderPath: string, remote?: string | null): string {
     const base = normalizeGitRemoteToUrl(remote);
     const cleanPath = folderPath.replace(/^\/+/, "");
-    if ((base === TESTCORD_REPO_URL || base === `https://${FORGES.gitlab.host}/testcord`) && /^src\/(?:testcord|equicord)?plugins\//.test(cleanPath)) {
-        return `${FORGES.github.repoUrl}/${FORGES.github.treePathPrefix}/${cleanPath}`;
-    }
     const prefix = isGitLabUrl(base)
         ? FORGES.gitlab.treePathPrefix
         : base.includes("codeberg.org")
