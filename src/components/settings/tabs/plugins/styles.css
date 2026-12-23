@@ -576,25 +576,6 @@ button.vc-plugins-disable-all-btn:hover:not(:disabled),
     margin-top: 16px;
 }
 
-.vc-settings-tab .hasTags__0edde .comboBoxInputContainer__0edde {
-    display: flex;
-    flex-direction: column-reverse;
-}
-
-.vc-settings-tab .hasTags__0edde .tag_cfee8f {
-    justify-content: space-between;
-    width: 100%;
-}
-
-.vc-settings-tab .hasTags__0edde .comboBoxInput__0edde {
-    width: 100%;
-}
-
-.vc-settings-tab .chevronButton__0edde {
-    padding-top: 9px;
-    align-items: start;
-}
-
 .vc-plugins-warning-badge {
     height: 34px;
     width: 34px;
