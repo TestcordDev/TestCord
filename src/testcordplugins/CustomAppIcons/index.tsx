@@ -5,6 +5,7 @@
  */
 
 import { Button } from "@components/Button";
+import ErrorBoundary from "@components/ErrorBoundary";
 import { Heading } from "@components/Heading";
 import { Link } from "@components/Link";
 import { Paragraph } from "@components/Paragraph";
@@ -60,6 +61,8 @@ function CustomAppIconControls() {
     );
 }
 
+const WrappedCustomAppIconControls = ErrorBoundary.wrap(CustomAppIconControls, { noop: true });
+
 export default definePlugin({
     id: "CustomAppIcons",
     name: "CustomAppIcons",
@@ -96,6 +99,14 @@ export default definePlugin({
                     replace: "$1,$self.renderButtons()"
                 }
             ]
+        },
+        {
+            // Mount Add/Remove controls below the In-app Icons grid in Appearance Settings
+            find: ".APPEARANCE_IN_APP_ICON,",
+            replacement: {
+                match: /\(0,(\i)\.jsx\)\(("div",\{\.\.\.\i,ref:\i,children:)(\(0,\1\.jsx\)\(\i\.\i,\{direction:"horizontal",wrap:!0,gap:8,children:\(0,\1\.jsx\)\(\i\.\i,\{disabled:\i,size:\i\.\i\.SIZE_48\}\)\}\))\}\)/,
+                replace: "(0,$1.jsxs)($2[$3,$self.renderButtons()]})"
+            }
         }
     ],
 
@@ -104,7 +115,7 @@ export default definePlugin({
     useCustomIconsVersion,
 
     renderButtons() {
-        return <CustomAppIconControls />;
+        return <WrappedCustomAppIconControls />;
     },
 
     start() {
