@@ -347,11 +347,11 @@ const ChatBarContextCheckbox: NavContextMenuPatchCallback = children => {
         <Menu.MenuItem id="vc-silent-typing" label="Silent Typing">
             <Menu.MenuCheckboxItem id="vc-silent-typing-enabled" label="Enabled" checked={enabledGlobally}
                 action={() => settings.store.enabledGlobally = !settings.store.enabledGlobally} />
-            <Menu.MenuCheckboxItem id="vc-silent-typing-chat-bar-indicators" label="Chat Bar Indicators" checked={settings.store.hideChatBoxTypingIndicators}
+            <Menu.MenuCheckboxItem id="vc-silent-typing-chat-bar-indicators" label="Hide Chat Bar Indicators" checked={hideChatBoxTypingIndicators}
                 action={() => settings.store.hideChatBoxTypingIndicators = !settings.store.hideChatBoxTypingIndicators} />
-            <Menu.MenuCheckboxItem id="vc-silent-typing-members-list-indicators" label="Members List Indicators" checked={settings.store.hideMembersListTypingIndicators}
+            <Menu.MenuCheckboxItem id="vc-silent-typing-members-list-indicators" label="Hide Members List Indicators" checked={hideMembersListTypingIndicators}
                 action={() => settings.store.hideMembersListTypingIndicators = !settings.store.hideMembersListTypingIndicators} />
-            <Menu.MenuCheckboxItem id="vc-silent-typing-dm-list-indicators" label="DM List Indicators" checked={settings.store.hideDmListTypingIndicators}
+            <Menu.MenuCheckboxItem id="vc-silent-typing-dm-list-indicators" label="Hide DM List Indicators" checked={hideDmListTypingIndicators}
                 action={() => settings.store.hideDmListTypingIndicators = !settings.store.hideDmListTypingIndicators} />
             <Menu.MenuCheckboxItem id="vc-silent-typing-chat-icon" label="Chat Icon" checked={chatIcon}
                 action={() => settings.store.chatIcon = !settings.store.chatIcon} />
@@ -533,14 +533,23 @@ export default definePlugin({
                 const location = findOption(args, "toggle");
 
                 if (typeof location === "string") {
-                    updated = true;
-
                     if (location === "global") {
+                        updated = true;
                         toggleGlobal();
                     } else {
                         const locationId = location === "guild" ? ctx.channel.guild_id : ctx.channel.id;
-                        toggleLocation(locationId, getEffectiveList(), settings.store.defaultHidden);
+                        if (locationId) {
+                            updated = true;
+                            toggleLocation(locationId, getEffectiveList(), settings.store.defaultHidden);
+                        }
                     }
+                }
+
+                const hideChatBoxTypingIndicators = findOption(args, "chat-bar-indicators");
+
+                if (typeof hideChatBoxTypingIndicators === "boolean") {
+                    updated = true;
+                    settings.store.hideChatBoxTypingIndicators = hideChatBoxTypingIndicators;
                 }
 
                 const hideMembersListTypingIndicators = findOption(args, "members-list-indicators");
