@@ -1061,7 +1061,7 @@ function buildCSS(): string {
     lines.push(`${baseBtn} { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }`);
     switch (st.buttonStyle) {
         case "filled":
-            lines.push(`${baseBtn} { background: var(--background-modifier-hover, var(--background-mod-normal)) !important; border-radius: 8px !important; }
+            lines.push(`${baseBtn} { background: var(--background-modifier-hover, var(--background-mod-normal)) !important; border: none !important; border-radius: 8px !important; }
                         ${baseBtnHover} { background: var(--background-modifier-active, var(--background-mod-strong)) !important; }`);
             break;
         case "outlined":
@@ -1071,14 +1071,14 @@ function buildCSS(): string {
             lines.push(`${baseBtn} { border: 1.5px solid var(--background-modifier-accent) !important; border-radius: 8px !important; }`);
             break;
         case "pill":
-            lines.push(`${baseBtn} { background: var(--background-modifier-hover, var(--background-mod-normal)) !important; border-radius: 20px !important; }`);
+            lines.push(`${baseBtn} { background: var(--background-modifier-hover, var(--background-mod-normal)) !important; border: none !important; border-radius: 20px !important; }`);
             break;
         case "square":
-            lines.push(`${baseBtn} { background: var(--background-modifier-hover, var(--background-mod-normal)) !important; border-radius: 2px !important; }
+            lines.push(`${baseBtn} { background: var(--background-modifier-hover, var(--background-mod-normal)) !important; border: none !important; border-radius: 2px !important; }
                         ${baseBtnHover} { background: var(--background-modifier-active, var(--background-mod-strong)) !important; }`);
             break;
         default:
-            lines.push(`${baseBtn} { background: transparent !important; }
+            lines.push(`${baseBtn} { background: transparent !important; border: none !important; }
                         ${baseBtnHover} { background: transparent !important; }`);
             break;
     }
