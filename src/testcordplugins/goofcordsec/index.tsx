@@ -283,7 +283,8 @@ export default definePlugin({
     name: "GoofcordSecurity",
     description:
         "Ports GoofCord's privacy & security features: telemetry firewall, CSP unstricter, Chrome UA spoofer, Invidious embeds, anti-tracking headers, WebRTC leak prevention, and StegCloak message encryption.",
-    tags: ["Privacy", "Utility"],
+    tags: ["Privacy", "Utility", "legacy"],
+    legacy: true,
     authors: [TestcordDevs.sirphantom89],
     dependencies: ["MessageEventsAPI", "MessageUpdaterAPI", "ChatInputButtonAPI", "HeaderBarAPI"],
     settings,

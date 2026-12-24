@@ -63,7 +63,9 @@ export const LEGACY_PLUGINS: string[] = [
     "ForceMono",
     "Fake Accounts",
     "fakeAccounts",
-    "FakeAccounts"
+    "FakeAccounts",
+    "GoofcordSettings",
+    "GoofcordSecurity"
 ];
 
 /**
