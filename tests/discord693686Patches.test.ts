@@ -108,3 +108,21 @@ test("Message context menu and hover patches skip the expanding-buttons module",
     const patched = applyPatch(hover, applyPatch(contextMenu, `${menuHook}${hoverHook}`));
     assert.doesNotThrow(() => new vm.Script(patched));
 });
+
+test("SilentTyping context menu labels explicitly indicate hiding indicators and slash command handles chat-bar-indicators", () => {
+    const source = readFileSync(new URL("../src/plugins/silentTyping/index.tsx", import.meta.url), "utf8");
+    assert.match(source, /id="vc-silent-typing-chat-bar-indicators"\s+label="Hide Chat Bar Indicators"\s+checked=\{hideChatBoxTypingIndicators\}/);
+    assert.match(source, /id="vc-silent-typing-members-list-indicators"\s+label="Hide Members List Indicators"\s+checked=\{hideMembersListTypingIndicators\}/);
+    assert.match(source, /id="vc-silent-typing-dm-list-indicators"\s+label="Hide DM List Indicators"\s+checked=\{hideDmListTypingIndicators\}/);
+    assert.match(source, /findOption\(args,\s*"chat-bar-indicators"\)/);
+    assert.match(source, /settings\.store\.hideChatBoxTypingIndicators\s*=\s*hideChatBoxTypingIndicators/);
+    assert.match(source, /if\s*\(locationId\)\s*\{\s*updated\s*=\s*true;\s*toggleLocation\(locationId,/);
+});
+
+test("WPMTracker positions its badge on the right side and offsets for slowmode", () => {
+    const source = readFileSync(new URL("../src/testcordplugins/WPMTracker/index.tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(source, /badge\.style\.left\s*=/);
+    assert.match(source, /badge\.style\.right\s*=\s*`\$\{BASE_RIGHT_OFFSET_PX\}px`/);
+    assert.match(source, /findCssClassesLazy\("cooldownWrapper",\s*"cooldownText"\)/);
+    assert.match(source, /computeRightOffset\(badge\.parentElement\)/);
+});
