@@ -5,7 +5,9 @@
  */
 
 import { addContextMenuPatch, NavContextMenuPatchCallback, removeContextMenuPatch } from "@api/ContextMenu";
+import { classNameToSelector } from "@utils/css";
 import definePlugin from "@utils/types";
+import { findCssClassesLazy } from "@webpack";
 import { FluxDispatcher, Menu, SelectedChannelStore, UserStore } from "@webpack/common";
 
 const WINDOW_MS = 8000;
@@ -13,6 +15,10 @@ const IDLE_RESET_MS = 3000;
 const PENDING_WPM_TTL_MS = 10000;
 /** Sent messages kept for the context menu; oldest are dropped first. */
 const MAX_TRACKED_MESSAGES = 500;
+const BASE_RIGHT_OFFSET_PX = 16;
+const SLOWMODE_GAP_PX = 8;
+
+const SlowmodeClasses = findCssClassesLazy("cooldownWrapper", "cooldownText");
 
 let charTimestamps: number[] = [];
 let idleTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -46,11 +52,25 @@ function computeWpm(): number {
     return Math.round(wordsTyped / elapsedMinutes);
 }
 
+function computeRightOffset(textArea: HTMLElement): number {
+    const form = textArea.closest("form");
+    const cls = SlowmodeClasses.cooldownWrapper;
+    const slowmode = form && cls ? form.querySelector<HTMLElement>(classNameToSelector(cls)) : null;
+    if (!slowmode) return BASE_RIGHT_OFFSET_PX;
+
+    const slowmodeRect = slowmode.getBoundingClientRect();
+    if (slowmodeRect.width <= 0) return BASE_RIGHT_OFFSET_PX;
+
+    const textAreaRect = textArea.getBoundingClientRect();
+    return Math.max(BASE_RIGHT_OFFSET_PX, Math.ceil(textAreaRect.right - slowmodeRect.left) + SLOWMODE_GAP_PX);
+}
+
 function render() {
     if (!badge) return;
     const wpm = computeWpm();
     if (wpm > 0) {
         badge.textContent = `${wpm} WPM`;
+        if (badge.parentElement) badge.style.right = `${computeRightOffset(badge.parentElement)}px`;
         badge.style.display = "block";
     } else {
         badge.style.display = "none";
@@ -62,8 +82,9 @@ function ensureBadgeMounted(textArea: HTMLElement) {
         badge = document.createElement("div");
         badge.className = "vc-wpm-tracker-root";
         badge.style.position = "absolute";
-        badge.style.left = "16px";
+        badge.style.right = `${BASE_RIGHT_OFFSET_PX}px`;
         badge.style.bottom = "calc(100% + 6px)";
+        badge.style.whiteSpace = "nowrap";
         badge.style.color = "var(--text-muted)";
         badge.style.fontWeight = "600";
         badge.style.fontSize = "12px";
