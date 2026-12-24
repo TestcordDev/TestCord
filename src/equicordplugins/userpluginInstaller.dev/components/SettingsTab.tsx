@@ -20,7 +20,9 @@ import {
 } from "@components/settings/tabs/BaseTab";
 import { classes, isObjectEmpty } from "@utils/misc";
 import { relaunch } from "@utils/native";
-import { Alerts, closeAllModals, NavigationRouter, showToast,useEffect, useState } from "@webpack/common";
+import { Alerts, closeAllModals, NavigationRouter, showToast, useEffect, useState } from "@webpack/common";
+
+import Plugins, { ExcludedPlugins, PluginMeta } from "~plugins";
 
 import userpluginInstaller, { Native } from "..";
 import {
@@ -28,6 +30,22 @@ import {
     CLONE_LINK_REGEX,
     showInstallFinishedAlert,
 } from "../misc/constants";
+
+let userpluginFolderIndex: Map<string, string> | null = null;
+
+function findLoadedUserplugin(name: string, directory?: string) {
+    const direct = Plugins[name];
+    if (direct) return direct;
+    if (!directory) return undefined;
+    if (!userpluginFolderIndex) {
+        userpluginFolderIndex = new Map();
+        for (const [pluginName, meta] of Object.entries(PluginMeta)) {
+            if (meta.userPlugin) userpluginFolderIndex.set(meta.folderName, pluginName);
+        }
+    }
+    const matchedName = userpluginFolderIndex.get(`src/userplugins/${directory}`);
+    return matchedName ? Plugins[matchedName] : undefined;
+}
 
 function UserPluginsTab() {
     const rs = useSettings(["plugins.*"]);
@@ -79,7 +97,10 @@ function UserPluginsTab() {
     return (
         <STab
             // @ts-ignore
-            title={`UserPlugins${pluginsLoaded ? ` (${plugins.length}, ${plugins.filter(p => Vencord.Settings.plugins[p.name]?.enabled).length} enabled)` : ""}`}
+            title={`UserPlugins${pluginsLoaded ? ` (${plugins.length}, ${plugins.filter(p => {
+                const pl = findLoadedUserplugin(p.name, p.directory);
+                return Boolean(pl && rs.plugins[pl.name]?.enabled);
+            }).length} enabled)` : ""}`}
         >
             <div className={cl("update-check-container")}>
                 {isObjectEmpty(pluginsWithUpdates) ? (
@@ -199,17 +220,21 @@ function UserPluginsTab() {
                                 return bb - aa;
                             })
                             .map(plugin => {
-                                const pl = Vencord.Plugins.plugins[plugin.name];
+                                const pl = findLoadedUserplugin(plugin.name, plugin.directory);
                                 const isLoaded = Boolean(pl);
+                                const excludedTarget = !isLoaded ? ExcludedPlugins[plugin.name] : undefined;
+                                const unavailableReason = excludedTarget
+                                    ? `Not supported on this platform (${excludedTarget})`
+                                    : "Rebuild and restart Discord to load this userplugin";
                                 const displayName = pl?.name ?? plugin.name;
                                 const displayDescription = pl?.description ?? plugin.description;
                                 return <AddonCard
                                     key={plugin.directory ?? displayName}
                                     name={displayName}
-                                    description={isLoaded ? displayDescription : `${displayDescription} (Rebuild and restart Discord to load this userplugin)`}
-                                    enabled={isLoaded ? Boolean(rs.plugins[pl.name]?.enabled) : false}
+                                    description={isLoaded ? displayDescription : `${displayDescription} (${unavailableReason})`}
+                                    enabled={pl ? Boolean(rs.plugins[pl.name]?.enabled) : false}
                                     disabled={!isLoaded}
-                                    tooltip={!isLoaded ? "Rebuild and restart Discord to load this userplugin" : undefined}
+                                    tooltip={!isLoaded ? unavailableReason : undefined}
                                     infoButton={<button
                                         role="switch"
                                         onClick={async () => {

@@ -128,6 +128,7 @@ const globNativesPlugin = (kind) => ({
                 for (const file of plugins) {
                     if (!file.isDirectory()) continue;
                     const fileName = file.name;
+                    if (fileName.startsWith("_") || fileName.startsWith(".")) continue;
                     const target = getPluginTarget(fileName);
                     if (target && !IS_REPORTER) {
                         const excluded =

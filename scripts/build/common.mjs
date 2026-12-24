@@ -331,19 +331,21 @@ export const globPlugins = (kind) => ({
 
                         if (excluded) {
                             const name = await resolvePluginName(fullDir, file);
-                            excludedCode += `${JSON.stringify(
-                                name,
-                            )}:${JSON.stringify(target)},\n`;
+                            if (name) {
+                                excludedCode += `${JSON.stringify(
+                                    name,
+                                )}:${JSON.stringify(target)},\n`;
+                            }
                             continue;
                         }
                     }
 
                     const folderName = `src/${dir}/${fileName}`;
+                    const importName = file.isDirectory()
+                        ? fileName
+                        : fileName.replace(allowedFileRegex, "");
                     const mod = `p${i}`;
-                    code += `import ${mod} from "./${dir}/${fileName.replace(
-                        allowedFileRegex,
-                        "",
-                    )}";\n`;
+                    code += `import ${mod} from "./${dir}/${importName}";\n`;
                     pluginsCode += `[${mod}.name]:${mod},\n`;
                     // Expose stable id in PluginMeta for tooling and migrations
                     metaCode += `[${mod}.name]:{...${JSON.stringify({

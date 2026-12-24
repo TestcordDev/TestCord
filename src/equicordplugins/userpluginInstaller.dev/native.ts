@@ -370,13 +370,7 @@ async function getPluginMeta(path: string, extra: object = {}): Promise<{
 }> {
     return new Promise((resolve, reject) => {
         const files = readdirSync(path);
-        let fileToRead: "index.ts" | "index.tsx" | "index.js" | "index.jsx" | undefined;
-        files.forEach(f => {
-            if (f === "index.ts") fileToRead = "index.ts";
-            if (f === "index.tsx") fileToRead = "index.tsx";
-            if (f === "index.js") fileToRead = "index.js";
-            if (f === "index.jsx") fileToRead = "index.jsx";
-        });
+        const fileToRead = (["index.ts", "index.tsx", "index.js", "index.jsx"] as const).find(f => files.includes(f));
         if (!fileToRead) return reject("Invalid plugin");
 
         const file = readFileSync(join(path, fileToRead), "utf8");
@@ -487,7 +481,7 @@ export async function getUserplugins() {
         });
         const plugins = await Promise.allSettled(
             folderContents
-                .filter(item => item.isDirectory())
+                .filter(item => item.isDirectory() && !item.name.startsWith("_") && !item.name.startsWith("."))
                 .map(item => ({
                     path: join(item.parentPath || userpluginsDir, item.name),
                     directory: item.name
