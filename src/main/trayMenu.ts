@@ -8,6 +8,8 @@ import { IpcEvents } from "@shared/IpcEvents";
 import { gitHash } from "@shared/vencordUserAgent";
 import { BrowserWindow, ipcMain, Menu, MenuItem, MenuItemConstructorOptions, shell, WebContents } from "electron";
 import aboutHtml from "file://about.html?minify";
+import { readFileSync } from "fs";
+import { join } from "path";
 
 import { SETTINGS_DIR, THEMES_DIR } from "./utils/constants";
 
@@ -41,6 +43,17 @@ const isTrayMenu = (template: MenuItemConstructorOptions[]) =>
 
 let aboutWindow: BrowserWindow | null = null;
 
+const ABOUT_ICON_FALLBACK_URL = "https://git.testcord.dev/testcord-devs/testcord/-/raw/main/testcord-icon.svg";
+
+function getAboutIconSrc(): string {
+    try {
+        const bytes = readFileSync(join(__dirname, "assets", "TestCordLogo.png"));
+        return `data:image/png;base64,${bytes.toString("base64")}`;
+    } catch {
+        return ABOUT_ICON_FALLBACK_URL;
+    }
+}
+
 function openAboutWindow() {
     if (aboutWindow) {
         aboutWindow.focus();
@@ -66,7 +79,8 @@ function openAboutWindow() {
 
     const aboutParams = aboutHtml
         .replaceAll("{{VERSION}}", VERSION)
-        .replaceAll("{{GIT_HASH}}", gitHash); // change to gitHashShort if/when its added
+        .replaceAll("{{GIT_HASH}}", gitHash) // change to gitHashShort if/when its added
+        .replaceAll("{{ICON_SRC}}", getAboutIconSrc());
     const base64Html = Buffer.from(aboutParams).toString("base64");
     aboutWindow.loadURL(`data:text/html;base64,${base64Html}`);
     aboutWindow.on("closed", () => {

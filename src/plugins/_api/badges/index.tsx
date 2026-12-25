@@ -51,6 +51,17 @@ const TESTCORD_CONTRIBUTOR_BADGE = TESTCORD_CONTRIBUTOR_BADGE_URLS[0];
 const USERPLUGIN_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/icons/misc/userplugin.png";
 const TESTCORD_ARTIST_BADGE_URLS = getRawAssetUrls("browser/TestcordArtist.png");
 
+function getTestcordContributorBadgeUrl(): string {
+    if (IS_WEB || IS_EXTENSION || IS_USERSCRIPT) {
+        const mod: unknown = require("file://../../../../browser/TestCordLogo.png?base64");
+        const b64 = typeof mod === "string" ? mod : (mod as { default: string; }).default;
+        return `data:image/png;base64,${b64}`;
+    }
+    return "vencord:///assets/TestCordLogo.png?v=2";
+}
+
+const TESTCORD_CONTRIBUTOR_LOCAL_BADGE = getTestcordContributorBadgeUrl();
+
 function getTestcordArtistBadgeUrl(): string {
     if (IS_WEB || IS_EXTENSION || IS_USERSCRIPT) {
         const mod: unknown = require("file://../../../../browser/TestcordArtist.png?base64");
@@ -1047,7 +1058,7 @@ export default definePlugin({
             const assetUrls = isArtist
                 ? [TESTCORD_ARTIST_BADGE, ...TESTCORD_ARTIST_BADGE_URLS]
                 : isContributor
-                    ? TESTCORD_CONTRIBUTOR_BADGE_URLS
+                    ? [TESTCORD_CONTRIBUTOR_LOCAL_BADGE, ...TESTCORD_CONTRIBUTOR_BADGE_URLS]
                     : typeof badge.badge === "string"
                         ? getTbadgesAssetUrls(badge.badge, activeTbadgesRawBase)
                         : [];

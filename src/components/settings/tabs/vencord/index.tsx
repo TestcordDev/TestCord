@@ -40,7 +40,7 @@ function getDonateImageUrl(): string {
         const b64 = typeof mod === "string" ? mod : (mod as { default: string; }).default;
         return `data:image/webp;base64,${b64}`;
     }
-    return "vencord:///assets/donate.webp";
+    return "vencord:///assets/donate.webp?v=2";
 }
 
 const DEFAULT_DONATE_IMAGE = getDonateImageUrl();
