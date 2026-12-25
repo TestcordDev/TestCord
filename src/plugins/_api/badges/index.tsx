@@ -5,7 +5,7 @@
  */
 
 import { _getBadges, BadgePosition, BadgeRarity, BadgeUserArgs, DirectoryBadge, normalizeBadges,ProfileBadge } from "@api/Badges";
-import { PlainSettings } from "@api/Settings";
+import { PlainSettings, SettingsStore } from "@api/Settings";
 import { disableStyle, enableStyle, setStyleClassNames } from "@api/Styles";
 import { Button } from "@components/Button";
 import ErrorBoundary from "@components/ErrorBoundary";
@@ -18,6 +18,7 @@ import { copyWithToast } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { shouldShowContributorBadge, shouldShowEquicordContributorBadge } from "@utils/misc";
 import { runAfterFirstRender } from "@utils/startup";
+import { getTestcordLogoUrl } from "@utils/testcordIcons";
 import definePlugin from "@utils/types";
 import { filters, findCssClasses, waitFor } from "@webpack";
 import { ContextMenuApi, DisplayProfileUtils, Menu, showToast, Toasts, Tooltip, UserProfileStore, UserStore, useState } from "@webpack/common";
@@ -47,20 +48,9 @@ import { openUserBadgeAuthModal } from "./UserBadgeAuthModal";
 const CONTRIBUTOR_BADGE = "https://cdn.discordapp.com/emojis/1092089799109775453.png?size=64";
 const EQUICORD_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/favicon.png";
 const TESTCORD_CONTRIBUTOR_BADGE_URLS = getRawAssetUrls("browser/icon.png");
-const TESTCORD_CONTRIBUTOR_BADGE = TESTCORD_CONTRIBUTOR_BADGE_URLS[0];
+const TESTCORD_LEGACY_CONTRIBUTOR_BADGE_URLS = getRawAssetUrls("browser/TestCordLogo_Legacy.webp");
 const USERPLUGIN_CONTRIBUTOR_BADGE = "https://Equicord.org/assets/icons/misc/userplugin.png";
 const TESTCORD_ARTIST_BADGE_URLS = getRawAssetUrls("browser/TestcordArtist.png");
-
-function getTestcordContributorBadgeUrl(): string {
-    if (IS_WEB || IS_EXTENSION || IS_USERSCRIPT) {
-        const mod: unknown = require("file://../../../../browser/TestCordLogo.png?base64");
-        const b64 = typeof mod === "string" ? mod : (mod as { default: string; }).default;
-        return `data:image/png;base64,${b64}`;
-    }
-    return "vencord:///assets/TestCordLogo.png?v=2";
-}
-
-const TESTCORD_CONTRIBUTOR_LOCAL_BADGE = getTestcordContributorBadgeUrl();
 
 function getTestcordArtistBadgeUrl(): string {
     if (IS_WEB || IS_EXTENSION || IS_USERSCRIPT) {
@@ -644,6 +634,7 @@ export default definePlugin({
         });
         startPersonalBadgeLayouts(updateBadgeLayoutViews);
         startUserBadgeAuth(updateBadgeLayoutViews);
+        SettingsStore.addChangeListener("useLegacyTestcordIcons", updateBadgeLayoutViews);
         bindEncryptedBadgesState(TestcordCustomBadges, emitUserBadgeAuthChange);
         const initialOwnerId = getLayoutOwnerId() || UserStore.getCurrentUser()?.id;
         if (initialOwnerId) enqueueEncryptedBadgeLookup(initialOwnerId, false, true);
@@ -679,6 +670,7 @@ export default definePlugin({
         resetOwnerSessions();
         stopPersonalBadgeLayouts();
         stopUserBadgeAuth();
+        SettingsStore.removeChangeListener("useLegacyTestcordIcons", updateBadgeLayoutViews);
         DirectoryBadges = {};
         HydratedNativeDirectoryBadges.clear();
         NativeCatalogTemplates.clear();
@@ -1055,10 +1047,14 @@ export default definePlugin({
         return badgesArray.map(badge => {
             const isArtist = badge.tooltip === "Testcord Artist";
             const isContributor = badge.tooltip === "Testcord Contributor";
+            const useLegacy = PlainSettings.useLegacyTestcordIcons === true;
             const assetUrls = isArtist
                 ? [TESTCORD_ARTIST_BADGE, ...TESTCORD_ARTIST_BADGE_URLS]
                 : isContributor
-                    ? [TESTCORD_CONTRIBUTOR_LOCAL_BADGE, ...TESTCORD_CONTRIBUTOR_BADGE_URLS]
+                    ? [
+                        getTestcordLogoUrl(useLegacy),
+                        ...(useLegacy ? TESTCORD_LEGACY_CONTRIBUTOR_BADGE_URLS : TESTCORD_CONTRIBUTOR_BADGE_URLS)
+                    ]
                     : typeof badge.badge === "string"
                         ? getTbadgesAssetUrls(badge.badge, activeTbadgesRawBase)
                         : [];

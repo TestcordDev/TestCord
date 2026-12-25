@@ -11,6 +11,7 @@ import aboutHtml from "file://about.html?minify";
 import { readFileSync } from "fs";
 import { join } from "path";
 
+import { RendererSettings } from "./settings";
 import { SETTINGS_DIR, THEMES_DIR } from "./utils/constants";
 
 let cachedUpdateAvailable = false;
@@ -44,13 +45,17 @@ const isTrayMenu = (template: MenuItemConstructorOptions[]) =>
 let aboutWindow: BrowserWindow | null = null;
 
 const ABOUT_ICON_FALLBACK_URL = "https://git.testcord.dev/testcord-devs/testcord/-/raw/main/testcord-icon.svg";
+const ABOUT_LEGACY_ICON_FALLBACK_URL = "https://git.testcord.dev/testcord-devs/testcord/-/raw/main/browser/TestCordLogo_Legacy.webp";
 
 function getAboutIconSrc(): string {
+    const useLegacy = RendererSettings.plain.useLegacyTestcordIcons === true;
+    const fileName = useLegacy ? "TestCordLogo_Legacy.webp" : "TestCordLogo.png";
+    const mime = useLegacy ? "image/webp" : "image/png";
     try {
-        const bytes = readFileSync(join(__dirname, "assets", "TestCordLogo.png"));
-        return `data:image/png;base64,${bytes.toString("base64")}`;
+        const bytes = readFileSync(join(__dirname, "assets", fileName));
+        return `data:${mime};base64,${bytes.toString("base64")}`;
     } catch {
-        return ABOUT_ICON_FALLBACK_URL;
+        return useLegacy ? ABOUT_LEGACY_ICON_FALLBACK_URL : ABOUT_ICON_FALLBACK_URL;
     }
 }
 

@@ -18,7 +18,7 @@ import { Logger } from "@utils/Logger";
 import { Margins } from "@utils/margins";
 import { classes } from "@utils/misc";
 import { getPluginWarning, PluginWarningInfo } from "@utils/pluginWarnings";
-import { getTestcordModifiedDetails, isTestcordModified, ModifiedVencordPluginIconUrl, TestcordPluginIconUrl } from "@utils/testcordIcons";
+import { getTestcordModifiedDetails, isTestcordModified, LegacyTestcordIconUrl, ModifiedVencordPluginIconUrl, TestcordPluginIconUrl } from "@utils/testcordIcons";
 import { Plugin, PluginTag } from "@utils/types";
 import { openModal, React, showToast, Toasts, Tooltip } from "@webpack/common";
 
@@ -31,13 +31,15 @@ const logger = new Logger("PluginCard");
 const cl = classNameFactory("vc-plugins-");
 
 // Hoisted so each card passes the same array instance across renders.
-const PLUGIN_ENABLED_PATHS: Record<string, readonly `plugins.${string}.enabled`[]> = {};
+type PluginCardSettingPath = `plugins.${string}.enabled` | "useLegacyTestcordIcons";
+const PLUGIN_ENABLED_PATHS: Record<string, readonly PluginCardSettingPath[]> = {};
 
 const MODIFIED_VENCORD_DETAILS = { src: ModifiedVencordPluginIconUrl, alt: "Modified", title: "Modified Vencord Plugin" };
 const USER_PLUGIN_DETAILS = { src: "https://equicord.org/assets/icons/misc/userplugin.png", alt: "User", title: "User Plugin" };
 const EQUICORD_PLUGIN_DETAILS = { src: "https://equicord.org/assets/favicon.png", alt: "Equicord", title: "Equicord Plugin" };
 const VENCORD_PLUGIN_DETAILS = { src: "https://equicord.org/assets/icons/vencord/icon-light.png", alt: "Vencord", title: "Vencord Plugin" };
 const TESTCORD_PLUGIN_DETAILS = { src: TestcordPluginIconUrl, alt: "Testcord", title: "Testcord Plugin" };
+const LEGACY_TESTCORD_PLUGIN_DETAILS = { src: LegacyTestcordIconUrl, alt: "Testcord", title: "Testcord Plugin" };
 const BD_PLUGIN_DETAILS = {
     src: "https://camo.githubusercontent.com/fba98dccf4323b86a2e7599a71e6826f62db4e0bb7d5b637fac9d959111ebfcd/68747470733a2f2f626574746572646973636f72642e6170702f7265736f75726365732f6272616e64696e672f6c6f676f5f736f6c69642e706e67",
     alt: "BetterDiscord",
@@ -115,12 +117,6 @@ export function PluginCard({
     selectedTags
 }: PluginCardProps) {
     const canonicalId = (plugin as any).id ?? plugin.name;
-    const settingsKey = `plugins.${canonicalId}.enabled` as const;
-    const legacyKey = canonicalId !== plugin.name ? `plugins.${plugin.name}.enabled` as const : null;
-    // Subscribe to canonical and (if it differs) legacy path so old installs still react
-    useSettings(PLUGIN_ENABLED_PATHS[canonicalId] ??= legacyKey ? [settingsKey, legacyKey] : [settingsKey]);
-
-    const settings = (Settings.plugins as any)[canonicalId] ?? Settings.plugins[plugin.name];
     const pluginMeta = PluginMeta[plugin.name] || { folderName: "", userPlugin: false };
     const isEquicordPlugin = pluginMeta.folderName?.startsWith("src/equicordplugins/") ?? false;
     const isVencordPlugin = pluginMeta.folderName?.startsWith("src/plugins/") ?? false;
@@ -128,6 +124,18 @@ export function PluginCard({
     const isUserPlugin = pluginMeta?.userPlugin ?? false;
     const isModifiedPlugin = plugin.isModified ?? false;
     const isBDPlugin = pluginMeta.folderName?.startsWith("src/Betterdiscordplugins/") || plugin.tags?.includes("betterdiscord");
+
+    const settingsKey = `plugins.${canonicalId}.enabled` as const;
+    const legacyKey = canonicalId !== plugin.name ? `plugins.${plugin.name}.enabled` as const : null;
+    // Subscribe to canonical and (if it differs) legacy path so old installs still react.
+    const subscribedPaths = PLUGIN_ENABLED_PATHS[canonicalId] ??= [
+        settingsKey,
+        ...(legacyKey ? [legacyKey] : []),
+        ...(isTestcordPlugin ? ["useLegacyTestcordIcons" as const] : [])
+    ];
+    const { useLegacyTestcordIcons } = useSettings(subscribedPaths);
+
+    const settings = (Settings.plugins as any)[canonicalId] ?? Settings.plugins[plugin.name];
 
     // Re-render when the stability score for *this* plugin changes (e.g. when
     // history finishes loading from IndexedDB after the Plugins tab opens).
@@ -228,7 +236,7 @@ showToast(msg, Toasts.Type.FAILURE, {
             : isUserPlugin && !isBDPlugin ? USER_PLUGIN_DETAILS
                 : isEquicordPlugin ? EQUICORD_PLUGIN_DETAILS
                     : isVencordPlugin ? VENCORD_PLUGIN_DETAILS
-                        : isTestcordPlugin ? TESTCORD_PLUGIN_DETAILS
+                        : isTestcordPlugin ? (useLegacyTestcordIcons ? LEGACY_TESTCORD_PLUGIN_DETAILS : TESTCORD_PLUGIN_DETAILS)
                             : isBDPlugin ? BD_PLUGIN_DETAILS
                                 : undefined);
 

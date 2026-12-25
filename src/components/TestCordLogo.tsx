@@ -4,29 +4,23 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { useSettings } from "@api/Settings";
+import { getTestcordLogoUrl } from "@utils/testcordIcons";
 import type { SVGProps } from "react";
 
 export interface TestCordLogoProps extends SVGProps<SVGSVGElement> {
     size?: number | string;
 }
 
-function getTestCordLogoHref(): string {
-    if (IS_WEB || IS_EXTENSION || IS_USERSCRIPT) {
-        const mod: unknown = require("file://../../browser/TestCordLogo.png?base64");
-        const b64 = typeof mod === "string" ? mod : (mod as { default: string; }).default;
-        return `data:image/png;base64,${b64}`;
-    }
-    return "vencord:///assets/TestCordLogo.png?v=2";
-}
-
-const TESTCORD_LOGO_HREF = getTestCordLogoHref();
+const LEGACY_ICON_KEYS = ["useLegacyTestcordIcons"] as const;
 
 export function TestCordIcon({ size = 24, width, height, className, ...props }: TestCordLogoProps) {
+    const { useLegacyTestcordIcons } = useSettings(LEGACY_ICON_KEYS);
     const w = width ?? size;
     const h = height ?? size;
     return (
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width={w} height={h} className={className} {...props}>
-            <image href={TESTCORD_LOGO_HREF} x="0" y="0" width="1024" height="1024" />
+            <image href={getTestcordLogoUrl(useLegacyTestcordIcons)} x="0" y="0" width="1024" height="1024" />
         </svg>
     );
 }

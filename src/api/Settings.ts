@@ -114,6 +114,7 @@ export interface Settings {
     hideThemeMarketplace?: boolean;
     hideSnippetMarketplace?: boolean;
     useTestcordIcon: boolean;
+    useLegacyTestcordIcons: boolean;
     experimentalDataStoreExport: boolean;
     separateSettingsByClient: boolean;
 }
@@ -124,6 +125,7 @@ const DefaultSettings: Settings = {
     updaterBranch: resolveDefaultUpdaterBranch(gitBranch),
     useQuickCss: true,
     useTestcordIcon: false,
+    useLegacyTestcordIcons: false,
     hideThemeMarketplace: false,
     hideSnippetMarketplace: false,
     themeLinks: [],

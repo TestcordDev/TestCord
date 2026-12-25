@@ -4,8 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { PlainSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
-import { getTestcordModifiedDetails, isTestcordModified, ModifiedVencordPluginIconUrl, TestcordPluginIconUrl } from "@utils/testcordIcons";
+import { getTestcordModifiedDetails, getTestcordPluginIconUrl, isTestcordModified, ModifiedVencordPluginIconUrl } from "@utils/testcordIcons";
 import { Plugin } from "@utils/types";
 import { filters, findByProps, findByPropsLazy, findCssClassesLazy, waitFor } from "@webpack";
 import { React } from "@webpack/common";
@@ -59,7 +60,7 @@ export function getPluginProvider(pluginName: string): ProviderInfo {
     if (folder.startsWith("src/testcordplugins/")) {
         return {
             provider: "Testcord",
-            iconUrl: TestcordPluginIconUrl
+            iconUrl: getTestcordPluginIconUrl(PlainSettings.useLegacyTestcordIcons)
         };
     }
     if (folder.startsWith("src/equicordplugins/")) {
@@ -94,7 +95,7 @@ export function getPluginProvider(pluginName: string): ProviderInfo {
     }
     return {
         provider: "Testcord",
-        iconUrl: TestcordPluginIconUrl
+        iconUrl: getTestcordPluginIconUrl(PlainSettings.useLegacyTestcordIcons)
     };
 }
 

@@ -26,25 +26,14 @@ import { Margins } from "@utils/margins";
 import { isAnyPluginDev } from "@utils/misc";
 import { relaunch } from "@utils/native";
 import { promptToRestart } from "@utils/promptToRestart";
-import { GuildMemberStore, React, useMemo, UserStore } from "@webpack/common";
+import { getTestcordDonateImageUrl } from "@utils/testcordIcons";
+import { GuildMemberStore, React, UserStore } from "@webpack/common";
 
 import { DonateButtonComponent } from "./DonateButton";
 import { MacOSVibrancySettings } from "./MacVibrancySettings";
 import { NotificationSection } from "./NotificationSettings";
 import { openPlayground } from "./playground";
 import { WindowsMaterialSettings } from "./WindowsMaterialSettings";
-
-function getDonateImageUrl(): string {
-    if (IS_WEB || IS_EXTENSION || IS_USERSCRIPT) {
-        const mod: unknown = require("file://../../../../../browser/donate.webp?base64");
-        const b64 = typeof mod === "string" ? mod : (mod as { default: string; }).default;
-        return `data:image/webp;base64,${b64}`;
-    }
-    return "vencord:///assets/donate.webp?v=2";
-}
-
-const DEFAULT_DONATE_IMAGE = getDonateImageUrl();
-const SHIGGY_DONATE_IMAGE = DEFAULT_DONATE_IMAGE;
 
 const VENNIE_DONATOR_IMAGE = "https://cdn.discordapp.com/emojis/1238120638020063377.png";
 const EQUICORD_DONOR_IMAGE = "https://cdn.discordapp.com/emojis/1026533090627174460.png";
@@ -53,12 +42,30 @@ const COZY_CONTRIB_IMAGE = "https://cdn.discordapp.com/emojis/102653307095587233
 const DONOR_BACKGROUND_IMAGE = "https://media.discordapp.net/stickers/1311070116305436712.png?size=2048";
 const CONTRIB_BACKGROUND_IMAGE = "https://media.discordapp.net/stickers/1311070166481895484.png?size=2048";
 
+const SWITCH_SETTING_KEYS = [
+    "useQuickCss",
+    "disableBackgroundOptimization",
+    "enableReactDevtools",
+    "mainWindowFrameless",
+    "frameless",
+    "nativeTitleBar",
+    "noRoundCorners",
+    "transparent",
+    "winCtrlQ",
+    "disableMinSize",
+    "useTestcordIcon",
+    "useLegacyTestcordIcons",
+    "separateSettingsByClient"
+] as const;
+
+const LEGACY_ICON_KEYS = ["useLegacyTestcordIcons"] as const;
+
 type KeysOfType<Object, Type> = {
     [K in keyof Object]: Object[K] extends Type ? K : never;
 }[keyof Object];
 
 function Switches() {
-    const settings = useSettings(["useQuickCss", "disableBackgroundOptimization", "enableReactDevtools", "mainWindowFrameless", "frameless", "nativeTitleBar", "noRoundCorners", "transparent", "winCtrlQ", "disableMinSize", "useTestcordIcon", "separateSettingsByClient"]);
+    const settings = useSettings(SWITCH_SETTING_KEYS);
     const { disableAnalytics } = NoTrack.settings.use(["disableAnalytics"]);
 
     const Switches = [
@@ -66,6 +73,11 @@ function Switches() {
             key: "useTestcordIcon",
             title: "Use TestCord Icon",
             description: "Replace the standard Discord logo icon with the custom TestCord icon.",
+        },
+        {
+            key: "useLegacyTestcordIcons",
+            title: "Use Legacy TestCord Icons",
+            description: "Revert Testcord and plugin icons to the classic orange circle icon.",
         },
         {
             key: "separateSettingsByClient",
@@ -197,10 +209,8 @@ function Switches() {
 }
 
 function EquicordSettings() {
-    const donateImage = useMemo(() =>
-        Math.random() > 0.5 ? DEFAULT_DONATE_IMAGE : SHIGGY_DONATE_IMAGE,
-        []
-    );
+    const { useLegacyTestcordIcons } = useSettings(LEGACY_ICON_KEYS);
+    const donateImage = getTestcordDonateImageUrl(useLegacyTestcordIcons);
 
     const user = UserStore?.getCurrentUser();
 

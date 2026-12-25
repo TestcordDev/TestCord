@@ -30,8 +30,15 @@ interface MockWindow {
     webContents: MockWebContents;
 }
 
-function fixture(windows: MockWindow[] = [], focused: MockWindow | null = null) {
+function fixture(windows: MockWindow[] = [], focused: MockWindow | null = null, options: {
+    useLegacyTestcordIcons?: boolean;
+    aboutHtml?: string;
+    loadedUrls?: string[];
+    readFileSync?: (path: string) => Buffer;
+} = {}) {
     const listeners = new Map<string, (event: { sender?: MockWebContents; }, available: boolean) => void>();
+    const settingsState = { useLegacyTestcordIcons: options.useLegacyTestcordIcons ?? false };
+    const loadedUrls = options.loadedUrls ?? [];
     const Menu = {
         buildFromTemplate(template: MenuItem[]) {
             return {
@@ -40,23 +47,52 @@ function fixture(windows: MockWindow[] = [], focused: MockWindow | null = null) 
             };
         }
     };
+    class MockBrowserWindow {
+        static getFocusedWindow = () => focused;
+        static getAllWindows = () => windows;
+        private closeHandler?: () => void;
+        webContents = {
+            setWindowOpenHandler() { },
+            on() { }
+        };
+        focus() { }
+        loadURL(url: string) {
+            loadedUrls.push(url);
+        }
+        on(event: string, handler: () => void) {
+            if (event === "closed") this.closeHandler = handler;
+        }
+        close() {
+            this.closeHandler?.();
+        }
+    }
+    const createdWindows: MockBrowserWindow[] = [];
+    const BrowserWindow = new Proxy(MockBrowserWindow, {
+        construct(target, args) {
+            const instance = new target();
+            createdWindows.push(instance);
+            return instance;
+        }
+    });
     const tray = loadModule<typeof TrayMenu>("main/trayMenu.ts", {
         "@shared/IpcEvents": { IpcEvents },
         "@shared/vencordUserAgent": { gitHash: "123456789" },
+        "./settings": { RendererSettings: { plain: settingsState } },
         "./utils/constants": { SETTINGS_DIR: "settings", THEMES_DIR: "themes" },
-        "file://about.html?minify": "",
+        "file://about.html?minify": options.aboutHtml ?? "",
+        ...(options.readFileSync ? { fs: { readFileSync: options.readFileSync } } : {}),
         electron: {
-            BrowserWindow: {
-                getFocusedWindow: () => focused,
-                getAllWindows: () => windows
-            },
+            BrowserWindow,
             Menu,
             ipcMain: { on: (event: string, listener: (event: { sender?: MockWebContents; }, available: boolean) => void) => listeners.set(event, listener) }
         }
-    });
+    }, { VERSION: "1.0.0", __dirname: "/mock" });
     tray.patchTrayMenu();
     return {
         Menu,
+        settingsState,
+        loadedUrls,
+        createdWindows,
         setUpdateState(available: boolean, sender?: MockWebContents) {
             const listener = listeners.get(IpcEvents.SET_TRAY_UPDATE_STATE);
             assert.ok(listener);
@@ -155,4 +191,30 @@ test("tray actions fall back to the Discord window when no renderer sender is tr
     updateItem.click?.();
     assert.deepEqual(sentToDiscord, [IpcEvents.TRAY_CHECK_UPDATES]);
     assert.deepEqual(sentToOther, []);
+});
+
+test("about window icon switches between new and legacy assets based on useLegacyTestcordIcons", () => {
+    const readPaths: string[] = [];
+    const f = fixture([], null, {
+        aboutHtml: "<img src=\"{{ICON_SRC}}\" />",
+        readFileSync(path: string) {
+            readPaths.push(path.replace(/\\/g, "/"));
+            return Buffer.from(path.endsWith(".webp") ? "LEGACY_WEBP" : "NEW_PNG");
+        }
+    });
+    const menu = f.Menu.buildFromTemplate([{ role: "quit" }]);
+    const aboutItem = menu.items.find(item => item.id === "testcord")?.submenu?.[0];
+    assert.ok(aboutItem);
+
+    aboutItem.click?.();
+    const firstHtml = Buffer.from(f.loadedUrls[0].replace(/^data:text\/html;base64,/, ""), "base64").toString("utf8");
+    assert.ok(firstHtml.includes(`data:image/png;base64,${Buffer.from("NEW_PNG").toString("base64")}`));
+    assert.ok(readPaths[0].endsWith("/assets/TestCordLogo.png"));
+    f.createdWindows[0].close();
+
+    f.settingsState.useLegacyTestcordIcons = true;
+    aboutItem.click?.();
+    const secondHtml = Buffer.from(f.loadedUrls[1].replace(/^data:text\/html;base64,/, ""), "base64").toString("utf8");
+    assert.ok(secondHtml.includes(`data:image/webp;base64,${Buffer.from("LEGACY_WEBP").toString("base64")}`));
+    assert.ok(readPaths[1].endsWith("/assets/TestCordLogo_Legacy.webp"));
 });

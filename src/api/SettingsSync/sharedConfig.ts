@@ -15,7 +15,7 @@ import { deepMerge, exportSettings } from "./offline";
 export const SHARED_CONFIG_FILENAME = "testcord-config.json";
 const FORMAT = "testcord-shared-config";
 const SENSITIVE_KEY = /(?:api.?key|token|secret|pass|pwd|pin|private|credential|webhook|cookie|auth|bearer|session|user.?hash|user.?name|user.?id|account|endpoint|proxy|server|channel|guild|target|path|directory|folder|url|host|address|header|key$)/i;
-const CLIENT_FLAGS = ["useQuickCss", "enableOnlineThemes", "nativeTitleBar", "frameless", "noRoundCorners", "transparent", "disableMinSize", "useTestcordIcon", "hideThemeMarketplace", "hideSnippetMarketplace"] as const;
+const CLIENT_FLAGS = ["useQuickCss", "enableOnlineThemes", "nativeTitleBar", "frameless", "noRoundCorners", "transparent", "disableMinSize", "useTestcordIcon", "useLegacyTestcordIcons", "hideThemeMarketplace", "hideSnippetMarketplace"] as const;
 
 // ponytail: share only public scalars and declared choices; add opt-in custom/free-text sharing only with a field-level privacy schema.
 export function sanitizeSharedSettings(input: JsonObject): { settings: JsonObject; omitted: number; } {
