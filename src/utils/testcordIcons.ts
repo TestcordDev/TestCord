@@ -14,16 +14,16 @@ function toDataUrl(mod: unknown, mime: "image/png" | "image/webp" = "image/png")
 
 export const TestcordLogoUrl = (IS_WEB || IS_EXTENSION || IS_USERSCRIPT)
     ? toDataUrl(require("file://../../browser/TestCordLogo.png?base64"))
-    : "vencord:///assets/TestCordLogo.png?v=2";
+    : "vencord:///assets/TestCordLogo.png?v=3";
 export const LegacyTestcordIconUrl = (IS_WEB || IS_EXTENSION || IS_USERSCRIPT)
     ? toDataUrl(require("file://../../browser/TestCordLogo_Legacy.webp?base64"), "image/webp")
     : "vencord:///assets/TestCordLogo_Legacy.webp";
 export const TestcordDonateImageUrl = (IS_WEB || IS_EXTENSION || IS_USERSCRIPT)
     ? toDataUrl(require("file://../../browser/donate.webp?base64"), "image/webp")
-    : "vencord:///assets/donate.webp?v=2";
+    : "vencord:///assets/donate.webp?v=3";
 export const TestcordPluginIconUrl = (IS_WEB || IS_EXTENSION || IS_USERSCRIPT)
     ? toDataUrl(require("file://../../browser/Testcord_PluginIcon.png?base64"))
-    : "vencord:///assets/Testcord_PluginIcon.png?v=2";
+    : "vencord:///assets/Testcord_PluginIcon.png?v=3";
 export const ModifiedVencordPluginIconUrl = (IS_WEB || IS_EXTENSION || IS_USERSCRIPT)
     ? toDataUrl(require("file://../../browser/Modified_Vencord_PluginIcon.png?base64"))
     : "vencord:///assets/Modified_Vencord_PluginIcon.png";
@@ -51,64 +51,88 @@ export function getTestcordPluginIconUrl(useLegacy: boolean): string {
 
 const TESTCORD_MODIFIED_EQUICORD_FOLDERS = new Set([
     "altKrispSwitch", "autoZipper", "bannersEverywhere", "baseDecoder", "betterActivities",
-    "betterAudioPlayer", "betterBanReasons", "betterForwards", "betterInvites", "betterPlusReacts",
-    "blockKeywords", "blockKrisp", "bypassPinPrompt", "channelTabs", "clickableRoles",
-    "clientSideBlock", "commandPalette", "cursorBuddy", "customTimestamps", "disableCameras",
-    "dragify", "equicordHelper", "favouriteAnything", "findReply", "followVoiceUser",
-    "fontLoader", "ghosted", "globalBadges", "hideChatButtons", "hideMessages",
-    "homeTyping", "iRememberYou", "iconViewer", "ignoreCalls", "instantScreenshare",
-    "invisibleChat.desktop", "keyboardNavigation", "keyboardSounds", "keywordNotify", "limitlessScreenshare",
-    "messageLinkTooltip", "messageLoggerEnhanced", "messagePeek", "messageTranslate", "micLoopbackTester",
-    "moreStickers", "moreUserTags", "newPluginsManager", "notificationTitle.discordDesktop", "questify",
-    "randomVoice", "repeatMessages", "saveFavoriteGIFs", "showBadgesInChat", "showRolesInChat",
-    "signature", "songLink.desktop", "songSpotlight.desktop", "spotifyActivityToggle", "streaks",
-    "timezones", "toastNotifications", "toggleVideoBind", "translatePlus", "unlimitedAccounts",
-    "userpfp", "userpluginInstaller.dev", "voiceChannelLog", "voiceStats", "whitelistedEmojis",
-    "zipPreview"
+    "betterBackreading", "betterBanReasons", "betterForwards", "betterMutualServers", "betterPlusReacts",
+    "blockKeywords", "blockKrisp", "bypassPinPrompt", "bypassStatus", "channelTabs",
+    "cleanChannelName", "clickableRoles", "clientSideBlock", "clipsEnhancements.discordDesktop", "collapsibleUi",
+    "commandPalette", "cursorBuddy", "customFolderIcons", "customTimestamps", "customUserColors",
+    "disableCameras", "dragFavoriteEmotes", "dragify", "equiTweaks", "equibopStreamFixes.equibop",
+    "equicordHelper", "favoriteAnything", "findReply", "followVoiceUser", "fontLoader",
+    "friendshipRanks", "ghosted", "gifMaker", "globalBadges", "hideChatButtons",
+    "hideMessages", "homeTyping", "iRememberYou", "iconViewer", "ignoreCalls",
+    "inRole", "instantScreenshare", "invisibleChat.desktop", "keyboardNavigation", "keyboardSounds",
+    "keywordNotify", "lastActive", "limitlessScreenshare", "loginWithQR", "messageBurst",
+    "messageLinkTooltip", "messageLoggerEnhanced", "messageNotifier", "messagePeek", "messageTranslate",
+    "micLoopbackTester", "moreCommands", "moreStickers.desktop", "moreUserTags", "musicControls",
+    "newPluginsManager", "noNitroUpsell", "notificationTitle.discordDesktop", "pingNotifications", "polishWording",
+    "questify", "quoter", "randomVoice", "remix", "repeatMessages",
+    "richPresence", "saveFavoriteGIFs", "showBadgesInChat", "showRolesInChat", "sidebarChat",
+    "signature", "songLink.desktop", "songSpotlight.desktop", "splitLargeMessages", "spotifyActivityToggle",
+    "streaks", "themeLibrary", "tidalEmbeds", "timezones", "toastNotifications",
+    "toggleVideoBind", "translatePlus", "unitConverter", "unlimitedAccounts", "userpfp",
+    "userpluginInstaller.dev", "vcPanelSettings", "voiceButtons", "voiceChannelLog", "voiceMessagesInBackground",
+    "voiceRejoin", "voiceStats", "whitelistedEmojis", "zipPreview"
 ]);
 
 const TESTCORD_MODIFIED_EQUICORD_NAMES = new Set([
-    "AltKrispSwitch", "AutoZipper", "BannersEverywhere", "DecodeBase64", "BetterActivities",
-    "BetterAudioPlayer", "BetterBanReasons", "BetterForwards", "BetterInvites", "BetterPlusReacts",
-    "BlockKeywords", "BlockKrisp", "BypassPinPrompt", "ChannelTabs", "ClickableRoles",
-    "ClientSideBlock", "CommandPalette", "CursorBuddy", "CustomTimestamps", "DisableCameras",
-    "Dragify", "EquicordHelper", "FavouriteAnything", "FindReply", "FollowVoiceUser",
-    "FontLoader", "Ghosted", "GlobalBadges", "HideChatButtons", "HideMessages",
-    "HomeTyping", "IRememberYou", "IconViewer", "IgnoreCalls", "InstantScreenshare",
-    "InvisibleChat", "KeyboardNavigation", "KeyboardSounds", "KeywordNotify", "LimitlessScreenshare",
-    "MessageLinkTooltip", "MessageLoggerEnhanced", "MessagePeek", "MessageTranslate", "MicLoopbackTester",
-    "MoreStickers", "MoreUserTags", "NewPluginsManager", "NotificationTitle", "Questify",
-    "RandomVoice", "RepeatMessages", "SaveFavoriteGIFs", "ShowBadgesInChat", "ShowRolesInChat",
-    "Signature", "SongLink", "SongSpotlight", "SpotifyActivityToggle", "Streaks",
-    "Timezones", "ToastNotifications", "ToggleVideoBind", "Translate+", "UnlimitedAccounts",
-    "UserPFP", "UserpluginInstaller", "VoiceChannelLog", "VoiceStats", "Whitelisted Emojis",
-    "ZipPreview"
+    "AltKrispSwitch", "AutoZipper", "BannersEverywhere", "BetterActivities", "BetterBackreading",
+    "BetterBanReasons", "BetterForwards", "BetterMutualServers", "BetterPlusReacts", "BlockKeywords",
+    "BlockKrisp", "BypassPinPrompt", "BypassStatus", "ChannelTabs", "CleanChannelName",
+    "ClickableRoles", "ClientSideBlock", "ClipsEnhancements", "CollapsibleUI", "CommandPalette",
+    "CursorBuddy", "CustomFolderIcons", "CustomTimestamps", "CustomUserColors", "DecodeBase64",
+    "DisableCameras", "DragFavoriteEmotes", "Dragify", "EquiTweaks", "EquibopStreamFixes",
+    "EquicordHelper", "FavoriteAnything", "FindReply", "FollowVoiceUser", "FontLoader",
+    "FriendshipRanks", "Ghosted", "GifMaker", "GlobalBadges", "HideChatButtons",
+    "HideMessages", "HomeTyping", "IRememberYou", "IconViewer", "IgnoreCalls",
+    "InRole", "InstantScreenshare", "InvisibleChat", "KeyboardNavigation", "KeyboardSounds",
+    "KeywordNotify", "LastActive", "LimitlessScreenshare", "LoginWithQR", "MessageBurst",
+    "MessageLinkTooltip", "MessageLoggerEnhanced", "MessageNotifier", "MessagePeek", "MessageTranslate",
+    "MicLoopbackTester", "MoreCommands", "MoreStickers", "MoreUserTags", "MusicControls",
+    "NewPluginsManager", "NoNitroUpsell", "NotificationTitle", "PingNotifications", "PolishWording",
+    "Questify", "Quoter", "RandomVoice", "RemixRevived", "RepeatMessages",
+    "RichPresence", "SaveFavoriteGIFs", "ShowBadgesInChat", "ShowRolesInChat", "SidebarChat",
+    "Signature", "SongLink", "SongSpotlight", "SplitLargeMessages", "SpotifyActivityToggle",
+    "Streaks", "ThemeLibrary", "TidalEmbeds", "Timezones", "ToastNotifications",
+    "ToggleVideoBind", "Translate+", "UnitConverter", "UnlimitedAccounts", "UserPFP",
+    "UserpluginInstaller", "VCPanelSettings", "VoiceButtons", "VoiceChannelLog", "VoiceMessagesInBackground",
+    "VoiceRejoin", "VoiceStats", "WhitelistedEmojis", "ZipPreview"
 ]);
 
 const TESTCORD_MODIFIED_VENCORD_FOLDERS = new Set([
-    "accountPanelServerProfile", "alwaysAnimate", "alwaysTrust", "betterFolders", "betterRoleContext",
-    "betterSessions", "betterSettings", "callTimer", "clearURLs", "consoleJanitor",
-    "consoleShortcuts", "crashHandler", "customRPC", "decor", "expressionCloner",
-    "favEmojiFirst", "fullSearchContext", "gameActivityToggle", "imageZoom", "implicitRelationships",
-    "ircColors", "memberCount", "messageClickActions", "messageLinkEmbeds", "messageLogger",
-    "mutualGroupDMs", "noOnboardingDelay", "onePingPerDM", "openInApp", "pinDms",
-    "platformIndicators", "revealAllSpoilers", "reviewDB", "roleColorEverywhere", "showConnections",
-    "showHiddenChannels", "showHiddenThings", "showMeYourName", "silentTyping", "startupTimings",
-    "textReplace", "unlockedAvatarZoom", "validReply", "validUser", "viewIcons",
-    "volumeBooster"
+    "accountPanelServerProfile", "alwaysAnimate", "alwaysTrust", "anonymiseFileNames", "autoDndWhilePlaying.discordDesktop",
+    "betterFolders", "betterRoleContext", "betterRoleDot", "betterSessions", "betterSettings",
+    "callTimer", "characterCounter", "clearURLs", "consoleJanitor", "consoleShortcuts",
+    "copyEmojiMarkdown", "crashHandler", "customIdle", "customRPC", "decor",
+    "devCompanion.dev", "fakeNitro", "fakeProfileThemes", "favEmojiFirst", "fullSearchContext",
+    "gameActivityToggle", "ignoreActivities", "imageZoom", "implicitRelationships", "ircColors",
+    "keepCurrentChannel", "loadingQuotes", "memberCount", "mentionAvatars", "messageClickActions",
+    "messageLatency", "messageLinkEmbeds", "messageLogger", "musicRichPresence", "mutualGroupDMs",
+    "newGuildSettings", "noOnboardingDelay", "onePingPerDM", "openInApp", "permissionsViewer",
+    "pinDms", "platformIndicators", "reactErrorDecoder", "relationshipNotifier", "replyTimestamp",
+    "revealAllSpoilers", "reviewDB", "roleColorEverywhere", "sendTimestamps", "shikiCodeblocks.desktop",
+    "showAllMessageButtons", "showConnections", "showHiddenChannels", "showHiddenThings", "showMeYourName",
+    "silentTyping", "startupTimings", "textReplace", "themeAttributes", "translate",
+    "typingTweaks", "unindent", "unlockedAvatarZoom", "userVoiceShow", "usrbg",
+    "validReply", "validUser", "vcDoubleClick", "viewIcons", "voiceMessages",
+    "webContextMenus.web", "webScreenShareFixes.web", "whoReacted"
 ]);
 
 const TESTCORD_MODIFIED_VENCORD_NAMES = new Set([
-    "AccountPanelServerProfile", "AlwaysAnimate", "AlwaysTrust", "BetterFolders", "BetterRoleContext",
-    "BetterSessions", "BetterSettings", "CallTimer", "ClearURLs", "ConsoleJanitor",
-    "ConsoleShortcuts", "CrashHandler", "CustomRPC", "Decor", "ExpressionCloner",
-    "FavoriteEmojiFirst", "FullSearchContext", "GameActivityToggle", "ImageZoom", "ImplicitRelationships",
-    "IrcColors", "MemberCount", "MessageClickActions", "MessageLinkEmbeds", "MessageLogger",
-    "MutualGroupDMs", "NoOnboardingDelay", "OnePingPerDM", "OpenInApp", "PinDMs",
-    "PlatformIndicators", "RevealAllSpoilers", "ReviewDB", "RoleColorEverywhere", "ShowConnections",
-    "ShowHiddenChannels", "ShowHiddenThings", "ShowMeYourName", "SilentTyping", "StartupTimings",
-    "TextReplace", "UnlockedAvatarZoom", "ValidReply", "ValidUser", "ViewIcons",
-    "VolumeBooster"
+    "AccountPanelServerProfile", "AlwaysAnimate", "AlwaysTrust", "AnonymiseFileNames", "AutoDNDWhilePlaying",
+    "BetterFolders", "BetterRoleContext", "BetterRoleDot", "BetterSessions", "BetterSettings",
+    "CallTimer", "CharacterCounter", "ClearURLs", "ConsoleJanitor", "ConsoleShortcuts",
+    "CopyEmojiMarkdown", "CrashHandler", "CustomIdle", "CustomRPC", "Decor",
+    "DevCompanion", "FakeNitro", "FakeProfileThemes", "FavoriteEmojiFirst", "FullSearchContext",
+    "GameActivityToggle", "IgnoreActivities", "ImageZoom", "ImplicitRelationships", "IrcColors",
+    "KeepCurrentChannel", "LoadingQuotes", "MemberCount", "MentionAvatars", "MessageClickActions",
+    "MessageLatency", "MessageLinkEmbeds", "MessageLogger", "MusicRichPresence", "MutualGroupDMs",
+    "NewGuildSettings", "NoOnboardingDelay", "OnePingPerDM", "OpenInApp", "PermissionsViewer",
+    "PinDMs", "PlatformIndicators", "ReactErrorDecoder", "RelationshipNotifier", "ReplyTimestamp",
+    "RevealAllSpoilers", "ReviewDB", "RoleColorEverywhere", "SendTimestamps", "ShikiCodeblocks",
+    "ShowAllMessageButtons", "ShowConnections", "ShowHiddenChannels", "ShowHiddenThings", "ShowMeYourName",
+    "SilentTyping", "StartupTimings", "TextReplace", "ThemeAttributes", "Translate",
+    "TypingTweaks", "USRBG", "Unindent", "UnlockedAvatarZoom", "UserVoiceShow",
+    "ValidReply", "ValidUser", "ViewIcons", "VoiceChatDoubleClick", "VoiceMessages",
+    "WebContextMenus", "WebScreenShareFixes", "WhoReacted"
 ]);
 
 function getPluginFolderKey(folderName: string): { category: string; dir: string; } | null {
