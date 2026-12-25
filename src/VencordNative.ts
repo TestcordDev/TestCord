@@ -121,7 +121,22 @@ export default {
         toggleShield: (key: string, value: boolean) => invoke<any>(IpcEvents.PRIVACY_TOGGLE_SHIELD, key, value),
         setDnsProvider: (name: string) => invoke<boolean>(IpcEvents.PRIVACY_SET_DNS_PROVIDER, name),
         setDnsEnabled: (enabled: boolean) => invoke<boolean>(IpcEvents.PRIVACY_SET_DNS_ENABLED, enabled),
-        addCustomDns: (name: string, doh: string, fallback: string) => invoke<boolean>(IpcEvents.PRIVACY_ADD_CUSTOM_DNS, name, doh, fallback),
+        addCustomDns: (name: string, doh: string, dot?: string) => invoke<{ ok: boolean; applied?: boolean; error?: string; }>(IpcEvents.PRIVACY_ADD_CUSTOM_DNS, name, doh, dot),
+        removeCustomDns: (name: string) => invoke<boolean>(IpcEvents.PRIVACY_REMOVE_CUSTOM_DNS, name),
+        updateDnsSettings: (patch: {
+            strictMode?: boolean;
+            secondaryProviderName?: string | null;
+            timeoutMs?: number;
+            ttlMinutes?: number;
+            showNotifications?: boolean;
+        }) => invoke<{
+            strictMode: boolean;
+            secondaryProviderName: string | null;
+            timeoutMs: number;
+            ttlMinutes: number;
+            showNotifications: boolean;
+            applied: boolean;
+        }>(IpcEvents.PRIVACY_UPDATE_DNS_SETTINGS, patch),
         pingLatencies: () => invoke<Record<string, number>>(IpcEvents.PRIVACY_PING_LATENCIES),
         runDiagnostic: (mode: "doh" | "dot" | "auto") => invoke<any[]>(IpcEvents.PRIVACY_RUN_DIAGNOSTIC, mode),
         stopDiagnostic: () => invoke<any[]>(IpcEvents.PRIVACY_STOP_DIAGNOSTIC),

@@ -67,6 +67,8 @@ export const enum IpcEvents {
     PRIVACY_SET_DNS_PROVIDER = "TestCordPrivacySetDnsProvider",
     PRIVACY_SET_DNS_ENABLED = "TestCordPrivacySetDnsEnabled",
     PRIVACY_ADD_CUSTOM_DNS = "TestCordPrivacyAddCustomDns",
+    PRIVACY_REMOVE_CUSTOM_DNS = "TestCordPrivacyRemoveCustomDns",
+    PRIVACY_UPDATE_DNS_SETTINGS = "TestCordPrivacyUpdateDnsSettings",
     PRIVACY_PING_LATENCIES = "TestCordPrivacyPingLatencies",
     PRIVACY_RUN_DIAGNOSTIC = "TestCordPrivacyRunDiagnostic",
     PRIVACY_STOP_DIAGNOSTIC = "TestCordPrivacyStopDiagnostic",

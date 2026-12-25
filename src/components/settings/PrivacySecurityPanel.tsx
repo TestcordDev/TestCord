@@ -9,7 +9,7 @@ import "./PrivacySecurityPanel.css";
 import { useSettings } from "@api/Settings";
 import { Card } from "@components/Card";
 import { SettingsTab } from "@components/settings/tabs/BaseTab";
-import { Modal, openModal, React, useEffect, useRef, useState } from "@webpack/common";
+import { Modal, openModal, React, showToast, Toasts, useEffect, useRef, useState } from "@webpack/common";
 
 export interface CoveredSurfacesState {
     scienceAnalytics: boolean;
@@ -675,6 +675,36 @@ function GuardEventDetailsModal({
     );
 }
 
+export interface DnsProviderEntry {
+    doh: string;
+    fallback: string;
+    dot?: string;
+    custom?: boolean;
+}
+
+export interface DnsSettingsState {
+    strictMode: boolean;
+    secondaryProviderName: string | null;
+    timeoutMs: number;
+    ttlMinutes: number;
+    showNotifications: boolean;
+}
+
+const DNS_TIMEOUT_OPTIONS = [1500, 3000, 5000, 10000] as const;
+const DNS_TTL_OPTIONS = [1, 5, 15, 30, 60] as const;
+
+function formatTimeoutLabel(ms: number): string {
+    return `${ms / 1000}s`;
+}
+
+function getLatencyBadge(ms: number | undefined): { text: string; tone: "fast" | "medium" | "slow" | "error"; } | null {
+    if (typeof ms !== "number") return null;
+    if (ms < 0) return { text: "timeout", tone: "error" };
+    if (ms <= 80) return { text: `${ms}ms`, tone: "fast" };
+    if (ms <= 200) return { text: `${ms}ms`, tone: "medium" };
+    return { text: `${ms}ms`, tone: "slow" };
+}
+
 export function PrivacySecurityPanel() {
     const [loading, setLoading] = useState(true);
     const [isRefreshing, setIsRefreshing] = useState(false);
@@ -683,16 +713,20 @@ export function PrivacySecurityPanel() {
     const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
     const [experimentsExpanded, setExperimentsExpanded] = useState(false);
     const [hostRulesExpanded, setHostRulesExpanded] = useState(false);
+    const [customDnsExpanded, setCustomDnsExpanded] = useState(false);
+    const [dnsSettingsExpanded, setDnsSettingsExpanded] = useState(false);
     const LOGS_PER_PAGE = 7;
 
-    const settings = useSettings(["plugins.NoTrack.disableAnalytics", "plugins.CustomDNS.rewriteFetch"]);
+    const settings = useSettings(["plugins.NoTrack.disableAnalytics"]);
     const noTrackOn = settings.plugins?.NoTrack?.disableAnalytics !== false;
-    const dnsRewrite = settings.plugins?.CustomDNS?.rewriteFetch === true;
 
     const eventsCardRef = useRef<HTMLDivElement>(null);
 
     const [isDnsOpen, setIsDnsOpen] = useState(false);
     const selectRef = useRef<HTMLDivElement>(null);
+
+    const [isSecondaryDnsOpen, setIsSecondaryDnsOpen] = useState(false);
+    const secondarySelectRef = useRef<HTMLDivElement>(null);
 
     const [isCategoryOpen, setIsCategoryOpen] = useState(false);
     const categorySelectRef = useRef<HTMLDivElement>(null);
@@ -713,6 +747,7 @@ export function PrivacySecurityPanel() {
         const handleEscape = (e: KeyboardEvent) => {
             if (e.key !== "Escape") return;
             setIsDnsOpen(false);
+            setIsSecondaryDnsOpen(false);
             setIsCategoryOpen(false);
             setIsLimitOpen(false);
         };
@@ -724,6 +759,9 @@ export function PrivacySecurityPanel() {
         const handleClickOutside = (e: MouseEvent) => {
             if (selectRef.current && !selectRef.current.contains(e.target as Node)) {
                 setIsDnsOpen(false);
+            }
+            if (secondarySelectRef.current && !secondarySelectRef.current.contains(e.target as Node)) {
+                setIsSecondaryDnsOpen(false);
             }
             if (categorySelectRef.current && !categorySelectRef.current.contains(e.target as Node)) {
                 setIsCategoryOpen(false);
@@ -764,33 +802,41 @@ export function PrivacySecurityPanel() {
         linkTrackerGuard: true
     });
 
-    const [dnsProviders, setDnsProviders] = useState<Record<string, { doh: string; fallback: string; }>>({
-        "Cloudflare 1.1.1.1": { doh: "https://cloudflare-dns.com/dns-query", fallback: "1.1.1.1" },
-        "Cloudflare Security (Malware)": { doh: "https://security.cloudflare-dns.com/dns-query", fallback: "1.1.1.2" },
-        "Cloudflare Family": { doh: "https://family.cloudflare-dns.com/dns-query", fallback: "1.1.1.3" },
-        "Mullvad Adblock": { doh: "https://adblock.dns.mullvad.net/dns-query", fallback: "194.242.2.3" },
-        "Mullvad Base": { doh: "https://base.dns.mullvad.net/dns-query", fallback: "194.242.2.4" },
-        "Mullvad Extended": { doh: "https://extended.dns.mullvad.net/dns-query", fallback: "194.242.2.5" },
-        "Mullvad Family": { doh: "https://family.dns.mullvad.net/dns-query", fallback: "194.242.2.6" },
-        "Mullvad All": { doh: "https://all.dns.mullvad.net/dns-query", fallback: "194.242.2.9" },
-        "Quad9": { doh: "https://dns.quad9.net/dns-query", fallback: "9.9.9.9" },
-        "Quad9 ECS": { doh: "https://dns11.quad9.net/dns-query", fallback: "9.9.9.11" },
-        "AdGuard Default": { doh: "https://dns.adguard-dns.com/dns-query", fallback: "94.140.14.14" },
-        "AdGuard Family": { doh: "https://family.adguard-dns.com/dns-query", fallback: "94.140.14.15" },
-        "AdGuard Unfiltered": { doh: "https://unfiltered.adguard-dns.com/dns-query", fallback: "94.140.14.140" },
-        "Google Public DNS": { doh: "https://dns.google/dns-query", fallback: "8.8.8.8" },
-        "Control D Unfiltered": { doh: "https://freedns.controld.com/p0", fallback: "76.76.2.0" },
-        "Control D Malware": { doh: "https://freedns.controld.com/malware", fallback: "76.76.2.1" },
-        "OpenDNS Home": { doh: "https://doh.opendns.com/dns-query", fallback: "208.67.222.222" },
-        "OpenDNS FamilyShield": { doh: "https://doh.familyshield.opendns.com/dns-query", fallback: "208.67.222.123" }
+    const [dnsProviders, setDnsProviders] = useState<Record<string, DnsProviderEntry>>({
+        "Cloudflare 1.1.1.1": { doh: "https://cloudflare-dns.com/dns-query", fallback: "1.1.1.1", dot: "cloudflare-dns.com" },
+        "Cloudflare Security (Malware)": { doh: "https://security.cloudflare-dns.com/dns-query", fallback: "1.1.1.2", dot: "security.cloudflare-dns.com" },
+        "Cloudflare Family": { doh: "https://family.cloudflare-dns.com/dns-query", fallback: "1.1.1.3", dot: "family.cloudflare-dns.com" },
+        "Quad9": { doh: "https://dns.quad9.net/dns-query", fallback: "9.9.9.9", dot: "dns.quad9.net" },
+        "Quad9 ECS": { doh: "https://dns11.quad9.net/dns-query", fallback: "9.9.9.11", dot: "dns11.quad9.net" },
+        "DNS.SB": { doh: "https://doh.dns.sb/dns-query", fallback: "185.222.222.222", dot: "dot.sb" },
+        "AdGuard Default": { doh: "https://dns.adguard-dns.com/dns-query", fallback: "94.140.14.14", dot: "dns.adguard-dns.com" },
+        "AdGuard Family": { doh: "https://family.adguard-dns.com/dns-query", fallback: "94.140.14.15", dot: "family.adguard-dns.com" },
+        "AdGuard Unfiltered": { doh: "https://unfiltered.adguard-dns.com/dns-query", fallback: "94.140.14.140", dot: "unfiltered.adguard-dns.com" },
+        "Google Public DNS": { doh: "https://dns.google/dns-query", fallback: "8.8.8.8", dot: "dns.google" },
+        "Control D Unfiltered": { doh: "https://freedns.controld.com/p0", fallback: "76.76.2.0", dot: "p0.freedns.controld.com" },
+        "Control D Malware": { doh: "https://freedns.controld.com/malware", fallback: "76.76.2.1", dot: "p1.freedns.controld.com" },
+        "OpenDNS Home": { doh: "https://doh.opendns.com/dns-query", fallback: "208.67.222.222", dot: "dns.opendns.com" },
+        "OpenDNS FamilyShield": { doh: "https://doh.familyshield.opendns.com/dns-query", fallback: "208.67.222.123", dot: "familyshield.opendns.com" }
     });
     const [selectedDns, setSelectedDns] = useState("Cloudflare 1.1.1.1");
     const [activeTestBtn, setActiveTestBtn] = useState<"doh" | "dot" | "auto" | null>(null);
     const [dnsEngineEnabled, setDnsEngineEnabled] = useState(true);
     const [dnsApplied, setDnsApplied] = useState(false);
     const [dnsError, setDnsError] = useState<string | null>(null);
-    const [rendererDnsActive, setRendererDnsActive] = useState(false);
-    const [nativeCalls, setNativeCalls] = useState(0);
+    const [dnsLatencies, setDnsLatencies] = useState<Record<string, number>>({});
+    const [isPingingDns, setIsPingingDns] = useState(false);
+    const [dnsSettings, setDnsSettings] = useState<DnsSettingsState>({
+        strictMode: false,
+        secondaryProviderName: null,
+        timeoutMs: 3000,
+        ttlMinutes: 15,
+        showNotifications: true
+    });
+    const [customDnsName, setCustomDnsName] = useState("");
+    const [customDnsDoh, setCustomDnsDoh] = useState("");
+    const [customDnsDot, setCustomDnsDot] = useState("");
+    const [customDnsError, setCustomDnsError] = useState<string | null>(null);
+    const [isSavingCustomDns, setIsSavingCustomDns] = useState(false);
     const [dnsCacheStats, setDnsCacheStats] = useState({ size: 0, maxCapacity: 256, ttlMinutes: 15, hits: 0, misses: 0 });
     const [diagnosticLogs, setDiagnosticLogs] = useState<string[]>([
         "Secure Connect console ready."
@@ -888,7 +934,9 @@ export function PrivacySecurityPanel() {
                     if (typeof data.dnsEnabled === "boolean") setDnsEngineEnabled(data.dnsEnabled);
                     if (typeof data.dnsApplied === "boolean") setDnsApplied(data.dnsApplied);
                     if (data.dnsLastError === null || typeof data.dnsLastError === "string") setDnsError(data.dnsLastError);
+                    if (data.dnsLatencies) setDnsLatencies(data.dnsLatencies);
                     if (data.dnsCacheStats) setDnsCacheStats(data.dnsCacheStats);
+                    if (data.dnsSettings) setDnsSettings(prev => ({ ...prev, ...data.dnsSettings }));
 
                     const fetchedLogs: BlockedLog[] = data.logs || [];
                     setLogs(fetchedLogs);
@@ -902,23 +950,6 @@ export function PrivacySecurityPanel() {
             setIpcError(true);
         } finally {
             setLoading(false);
-        }
-
-        try {
-            const custom = (globalThis as any).CustomDNS;
-            const active = custom?.isActive?.() === true;
-            setRendererDnsActive(active);
-            if (active) {
-                const cacheStats = custom.getCacheStats?.();
-                if (cacheStats && typeof cacheStats.cacheSize === "number") {
-                    setDnsCacheStats(prev => ({ ...prev, size: cacheStats.cacheSize }));
-                }
-                const stats = custom.getStatistics?.();
-                if (stats && typeof stats.nativeCalls === "number") setNativeCalls(stats.nativeCalls);
-            } else {
-                setNativeCalls(0);
-            }
-        } catch {
         }
     };
 
@@ -1034,18 +1065,126 @@ export function PrivacySecurityPanel() {
         }
     };
 
+    const notifyDns = (message: string, type: Parameters<typeof showToast>[1] = Toasts?.Type?.MESSAGE, force?: boolean) => {
+        if (force === false || (!force && !dnsSettings.showNotifications)) return;
+        if (typeof showToast === "function") {
+            showToast(message, type);
+        }
+    };
+
     const handleSelectDns = async (name: string) => {
         setSelectedDns(name);
+        if (dnsSettings.secondaryProviderName === name) {
+            setDnsSettings(prev => ({ ...prev, secondaryProviderName: null }));
+        }
         setDiagnosticLogs(prev => [...prev, `Secure Connect now uses ${name}.`]);
         if (VencordNative?.privacy?.setDnsProvider) {
             const applied = await VencordNative.privacy.setDnsProvider(name);
             setDnsApplied(applied);
             if (applied) {
                 setDnsError(null);
+                notifyDns(`Encrypted DNS switched to ${name}.`, Toasts?.Type?.SUCCESS);
             } else if (typeof applied === "boolean" && dnsEngineEnabled) {
                 setDiagnosticLogs(prev => [...prev, `[ERROR] ${name} could not be verified; the system resolver is still in use.`]);
+                notifyDns(`${name} could not be reached. Using the system resolver.`, Toasts?.Type?.FAILURE);
+            } else {
+                notifyDns(`Selected ${name} for encrypted DNS.`, Toasts?.Type?.MESSAGE);
             }
             await fetchData();
+        }
+    };
+
+    const handlePingLatencies = async () => {
+        if (isPingingDns || !VencordNative?.privacy?.pingLatencies) return;
+        setIsPingingDns(true);
+        setDiagnosticLogs(prev => [...prev, "Benchmarking encrypted DoH provider latencies..."]);
+        try {
+            const results = await VencordNative.privacy.pingLatencies();
+            if (results) {
+                setDnsLatencies(results);
+                const reachable = Object.entries(results)
+                    .filter(([, rtt]) => rtt >= 0)
+                    .sort((a, b) => a[1] - b[1]);
+                if (reachable.length > 0) {
+                    const [fastestName, fastestMs] = reachable[0];
+                    setDiagnosticLogs(prev => [...prev, `Latency check complete (${reachable.length}/${Object.keys(results).length} reachable). Fastest: ${fastestName} (${fastestMs}ms).`]);
+                } else {
+                    setDiagnosticLogs(prev => [...prev, "[WARN] Latency check finished with no reachable DoH endpoints."]);
+                }
+            }
+        } catch {
+            setDiagnosticLogs(prev => [...prev, "[ERROR] Failed to benchmark DoH provider latencies."]);
+        } finally {
+            setIsPingingDns(false);
+        }
+    };
+
+    const handleAddCustomDns = async (e?: React.FormEvent) => {
+        if (e) e.preventDefault();
+        if (isSavingCustomDns || !VencordNative?.privacy?.addCustomDns) return;
+
+        setCustomDnsError(null);
+        setIsSavingCustomDns(true);
+        try {
+            const result = await VencordNative.privacy.addCustomDns(customDnsName, customDnsDoh, customDnsDot || undefined);
+            if (!result?.ok) {
+                setCustomDnsError(result?.error || "Could not add custom encrypted DNS endpoint.");
+                return;
+            }
+            const addedName = customDnsName.trim();
+            setCustomDnsName("");
+            setCustomDnsDoh("");
+            setCustomDnsDot("");
+            setCustomDnsError(null);
+            setDiagnosticLogs(prev => [...prev, `Custom encrypted DNS endpoint "${addedName}" saved and selected.`]);
+            if (dnsEngineEnabled && !result.applied) {
+                notifyDns(`Added ${addedName}, but verification failed. Using the system resolver.`, Toasts?.Type?.FAILURE);
+            } else {
+                notifyDns(`Added and selected ${addedName}.`, Toasts?.Type?.SUCCESS);
+            }
+            await fetchData();
+        } catch {
+            setCustomDnsError("Failed to save custom encrypted DNS endpoint.");
+        } finally {
+            setIsSavingCustomDns(false);
+        }
+    };
+
+    const handleRemoveCustomDns = async (name: string) => {
+        if (!VencordNative?.privacy?.removeCustomDns) return;
+        const removed = await VencordNative.privacy.removeCustomDns(name);
+        if (removed) {
+            setDiagnosticLogs(prev => [...prev, `Removed custom DNS endpoint "${name}".`]);
+            notifyDns(`Removed custom DNS endpoint ${name}.`, Toasts?.Type?.MESSAGE);
+            await fetchData();
+        }
+    };
+
+    const handleUpdateDnsSettings = async (patch: Partial<DnsSettingsState>, toastMessage?: string) => {
+        const nextShowNotifications = patch.showNotifications ?? dnsSettings.showNotifications;
+        setDnsSettings(prev => ({ ...prev, ...patch }));
+        if (!VencordNative?.privacy?.updateDnsSettings) return;
+        try {
+            const updated = await VencordNative.privacy.updateDnsSettings(patch);
+            if (updated) {
+                setDnsSettings({
+                    strictMode: updated.strictMode,
+                    secondaryProviderName: updated.secondaryProviderName,
+                    timeoutMs: updated.timeoutMs,
+                    ttlMinutes: updated.ttlMinutes,
+                    showNotifications: updated.showNotifications
+                });
+                if (typeof updated.applied === "boolean") setDnsApplied(updated.applied);
+                if (toastMessage) {
+                    notifyDns(toastMessage, Toasts?.Type?.SUCCESS, nextShowNotifications);
+                }
+                if (patch.strictMode !== undefined || patch.secondaryProviderName !== undefined || patch.ttlMinutes !== undefined) {
+                    await fetchData();
+                }
+            }
+        } catch {
+            setDiagnosticLogs(prev => [...prev, "[ERROR] Failed to update resolver settings."]);
+            notifyDns("Failed to update encrypted DNS settings.", Toasts?.Type?.FAILURE, nextShowNotifications);
         }
     };
 
@@ -1080,7 +1219,11 @@ export function PrivacySecurityPanel() {
                 mergeDiagnosticLogs(returnedLogs);
             } catch {
                 setDiagnosticLogs(prev => [...prev, "Diagnostic request failed."]);
+            } finally {
+                setActiveTestBtn(prev => (prev === mode ? null : prev));
             }
+        } else {
+            setActiveTestBtn(null);
         }
     };
 
@@ -1098,7 +1241,6 @@ export function PrivacySecurityPanel() {
 
     const handleClearDnsCache = async () => {
         setDnsCacheStats(prev => ({ ...prev, size: 0, hits: 0, misses: 0 }));
-        try { (globalThis as any).CustomDNS?.clearCache?.(); } catch { }
         setDiagnosticLogs(prev => [...prev, "Resolver LRU cache cleared."]);
         if (VencordNative?.privacy?.clearDnsCache) {
             const stats = await VencordNative.privacy.clearDnsCache();
@@ -1235,33 +1377,35 @@ export function PrivacySecurityPanel() {
                 if (typeof applied === "boolean") {
                     setDnsEngineEnabled(applied);
                     setDnsApplied(applied);
-                    if (settings.plugins?.CustomDNS) {
-                        settings.plugins.CustomDNS.autoStart = applied;
-                    }
                     if (next && !applied) {
                         setDiagnosticLogs(prev => [...prev, `[ERROR] ${selectedDns} could not be reached. Encrypted DNS stays disabled, the system resolver is in use.`]);
+                        notifyDns(`${selectedDns} could not be reached. Encrypted DNS stays disabled.`, Toasts?.Type?.FAILURE);
                     } else if (next) {
                         setDiagnosticLogs(prev => [...prev, `Encrypted DNS applied using ${selectedDns}.`]);
+                        notifyDns(`Encrypted DNS enabled with ${selectedDns}.`, Toasts?.Type?.SUCCESS);
                     } else {
                         setDiagnosticLogs(prev => [...prev, "Encrypted DNS disabled; the app is using the system resolver."]);
+                        notifyDns("Encrypted DNS disabled.", Toasts?.Type?.MESSAGE);
                     }
+                    await fetchData();
                 }
             } catch (err) {
                 console.error("[Privacy] Failed to toggle DNS", err);
                 setDiagnosticLogs(prev => [...prev, "[ERROR] Failed to change the encrypted DNS setting."]);
+                notifyDns("Failed to update encrypted DNS.", Toasts?.Type?.FAILURE);
             }
         }
     };
 
-    const toggleDnsRewrite = () => {
-        settings.plugins.CustomDNS.rewriteFetch = !dnsRewrite;
-    };
-
     const dnsStatus = dnsApplied
-        ? "Applied (plain DNS fallback)"
+        ? (dnsSettings.strictMode ? "Applied (strict DoH only)" : "Applied (OS DNS fallback)")
         : dnsEngineEnabled
             ? `Unavailable — ${dnsError || "provider unreachable"}`
             : "Disabled (system resolver)";
+
+    const customProviderEntries = Object.entries(dnsProviders).filter(([, cfg]) => cfg.custom === true);
+    const secondaryCandidates = Object.keys(dnsProviders).filter(name => name !== selectedDns);
+    const selectedLatency = getLatencyBadge(dnsLatencies[selectedDns]);
 
     const isFullyProtected = noTrackOn && dnsApplied && coreShieldsOffCount === 0;
     const unacknowledgedAlerts = alerts.filter(a => !a.acknowledged);
@@ -1410,7 +1554,9 @@ export function PrivacySecurityPanel() {
                                 aria-label="Toggle Encrypted DNS"
                                 className={`ps-quick-toggle${dnsEngineEnabled ? " ps-quick-toggle-active" : ""}`}
                                 onClick={toggleDns}
-                                title={`Resolve client hosts through ${selectedDns} with plain DNS fallback.`}
+                                title={dnsSettings.strictMode
+                                    ? `Resolve client hosts strictly through ${selectedDns} over encrypted DoH.`
+                                    : `Resolve client hosts through ${selectedDns} with system DNS fallback.`}
                             >
                                 <span className="ps-quick-toggle-text">
                                     <span className="ps-quick-toggle-title">Encrypted DNS</span>
@@ -1761,8 +1907,20 @@ export function PrivacySecurityPanel() {
                                     <span className={`ps-badge ${dnsApplied ? "ps-badge-green" : dnsEngineEnabled ? "ps-badge-amber" : "ps-badge-muted"}`}>
                                         {dnsApplied ? "Active" : dnsEngineEnabled ? "Unavailable" : "Disabled"}
                                     </span>
+                                    {dnsSettings.strictMode && (
+                                        <span className="ps-badge ps-badge-xs ps-badge-blue">Strict</span>
+                                    )}
                                 </div>
                                 <div className="ps-card-header-actions">
+                                    <button
+                                        type="button"
+                                        className="ps-btn ps-btn-compact ps-btn-subtle"
+                                        disabled={isPingingDns}
+                                        onClick={handlePingLatencies}
+                                        title="Measure encrypted DoH response times for all providers"
+                                    >
+                                        {isPingingDns ? "Pinging..." : "Ping"}
+                                    </button>
                                     <button type="button" className="ps-btn ps-btn-compact ps-btn-subtle" onClick={handleClearDnsCache}>
                                         Clear Cache
                                     </button>
@@ -1784,7 +1942,14 @@ export function PrivacySecurityPanel() {
                                             className={`ps-custom-select-trigger ${isDnsOpen ? "ps-custom-select-open" : ""}`}
                                             onClick={() => setIsDnsOpen(prev => !prev)}
                                         >
-                                            <span className="ps-custom-select-value">{selectedDns}</span>
+                                            <span className="ps-select-trigger-main">
+                                                <span className="ps-custom-select-value">{selectedDns}</span>
+                                                {selectedLatency && (
+                                                    <span className={`ps-latency-pill ps-latency-${selectedLatency.tone}`}>
+                                                        {selectedLatency.text}
+                                                    </span>
+                                                )}
+                                            </span>
                                             <svg
                                                 className={`ps-custom-select-chevron ${isDnsOpen ? "ps-chevron-rotated" : ""}`}
                                                 width="16"
@@ -1802,27 +1967,52 @@ export function PrivacySecurityPanel() {
 
                                         {isDnsOpen && (
                                             <div className="ps-custom-select-menu" role="listbox">
-                                                {Object.keys(dnsProviders).map(name => {
+                                                {Object.entries(dnsProviders).map(([name, cfg]) => {
                                                     const isSelected = name === selectedDns;
+                                                    const latency = getLatencyBadge(dnsLatencies[name]);
                                                     return (
-                                                        <button
-                                                            type="button"
-                                                            role="option"
-                                                            aria-selected={isSelected}
-                                                            key={name}
-                                                            className={`ps-custom-select-item ${isSelected ? "ps-custom-select-item-selected" : ""}`}
-                                                            onClick={() => {
-                                                                handleSelectDns(name);
-                                                                setIsDnsOpen(false);
-                                                            }}
-                                                        >
-                                                            <span>{name}</span>
-                                                            {isSelected && (
-                                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                                                                    <polyline points="20 6 9 17 4 12" />
-                                                                </svg>
+                                                        <div key={name} className="ps-custom-select-row">
+                                                            <button
+                                                                type="button"
+                                                                role="option"
+                                                                aria-selected={isSelected}
+                                                                className={`ps-custom-select-item ${isSelected ? "ps-custom-select-item-selected" : ""}`}
+                                                                onClick={() => {
+                                                                    handleSelectDns(name);
+                                                                    setIsDnsOpen(false);
+                                                                }}
+                                                            >
+                                                                <span className="ps-select-item-main">
+                                                                    <span className="ps-custom-select-value">{name}</span>
+                                                                    {cfg.custom && (
+                                                                        <span className="ps-badge ps-badge-xs ps-badge-blue">Custom</span>
+                                                                    )}
+                                                                </span>
+                                                                <span className="ps-select-item-meta">
+                                                                    {latency && (
+                                                                        <span className={`ps-latency-pill ps-latency-${latency.tone}`}>
+                                                                            {latency.text}
+                                                                        </span>
+                                                                    )}
+                                                                    {isSelected && (
+                                                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                                                            <polyline points="20 6 9 17 4 12" />
+                                                                        </svg>
+                                                                    )}
+                                                                </span>
+                                                            </button>
+                                                            {cfg.custom && (
+                                                                <button
+                                                                    type="button"
+                                                                    className="ps-select-delete-btn"
+                                                                    aria-label={`Remove custom provider ${name}`}
+                                                                    title={`Remove ${name}`}
+                                                                    onClick={() => handleRemoveCustomDns(name)}
+                                                                >
+                                                                    ✕
+                                                                </button>
                                                             )}
-                                                        </button>
+                                                        </div>
                                                     );
                                                 })}
                                             </div>
@@ -1833,7 +2023,7 @@ export function PrivacySecurityPanel() {
                                 <div className="ps-meta-table">
                                     <div className="ps-meta-row">
                                         <span className="ps-meta-label">Engine</span>
-                                        <span className="ps-meta-val">{rendererDnsActive ? "CustomDNS (renderer)" : "Main resolver"}</span>
+                                        <span className="ps-meta-val">Electron DoH (Main)</span>
                                     </div>
                                     <div className="ps-meta-row">
                                         <span className="ps-meta-label">Status</span>
@@ -1843,9 +2033,15 @@ export function PrivacySecurityPanel() {
                                         <span className="ps-meta-label">Endpoint</span>
                                         <span className="ps-meta-val ps-meta-truncate" title={currentProviderObj.doh}>{currentProviderObj.doh}</span>
                                     </div>
+                                    {dnsSettings.secondaryProviderName && (
+                                        <div className="ps-meta-row">
+                                            <span className="ps-meta-label">Backup</span>
+                                            <span className="ps-meta-val ps-meta-ellipsis" title={dnsSettings.secondaryProviderName}>{dnsSettings.secondaryProviderName}</span>
+                                        </div>
+                                    )}
                                     <div className="ps-meta-row">
                                         <span className="ps-meta-label">Cache</span>
-                                        <span className="ps-meta-val">{dnsCacheStats.size} entries · {nativeCalls} native calls</span>
+                                        <span className="ps-meta-val">{dnsCacheStats.size}/{dnsCacheStats.maxCapacity} entries · {dnsCacheStats.hits} hits / {dnsCacheStats.misses} misses</span>
                                     </div>
                                 </div>
 
@@ -1895,25 +2091,312 @@ export function PrivacySecurityPanel() {
                                     </div>
                                 </div>
 
-                                <button
-                                    type="button"
-                                    role="switch"
-                                    aria-checked={dnsRewrite}
-                                    aria-label="Toggle Rewrite Fetch URLs"
-                                    className={`ps-toggle-row ps-toggle-row-compact ps-toggle-row-experimental${dnsRewrite ? " ps-toggle-row-warning" : ""}`}
-                                    onClick={toggleDnsRewrite}
-                                >
-                                    <span className="ps-toggle-info">
-                                        <span className="ps-toggle-title-row">
-                                            <span className="ps-toggle-title">Rewrite Fetch URLs</span>
-                                            <span className="ps-badge ps-badge-xs ps-badge-amber">Experimental</span>
-                                        </span>
-                                        <span className="ps-toggle-desc">Rewrite fetch URLs to resolved IPs. Can break HTTPS certificates.</span>
-                                    </span>
-                                    <span className={`ps-toggle-switch${dnsRewrite ? " ps-toggle-switch-on" : ""}`} aria-hidden="true">
-                                        <span className="ps-toggle-knob" />
-                                    </span>
-                                </button>
+                                <div className="ps-sc-disclosures">
+                                    <div className="ps-disclosure">
+                                        <button
+                                            type="button"
+                                            className="ps-disclosure-trigger"
+                                            aria-expanded={customDnsExpanded}
+                                            onClick={() => setCustomDnsExpanded(prev => !prev)}
+                                        >
+                                            <span className="ps-disclosure-title">
+                                                Custom Encrypted Endpoint
+                                                <span className={`ps-badge ps-badge-xs ${customProviderEntries.length > 0 ? "ps-badge-blue" : "ps-badge-muted"}`}>
+                                                    {customProviderEntries.length > 0
+                                                        ? `${customProviderEntries.length} custom`
+                                                        : "DoH / DoT"}
+                                                </span>
+                                            </span>
+                                            <svg
+                                                className={`ps-custom-select-chevron ${customDnsExpanded ? "ps-chevron-rotated" : ""}`}
+                                                width="14"
+                                                height="14"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                strokeWidth="2"
+                                                strokeLinecap="round"
+                                                strokeLinejoin="round"
+                                            >
+                                                <polyline points="6 9 12 15 18 9" />
+                                            </svg>
+                                        </button>
+
+                                        {customDnsExpanded && (
+                                            <div className="ps-disclosure-body">
+                                                <form className="ps-custom-dns-form" onSubmit={handleAddCustomDns}>
+                                                    <div className="ps-custom-dns-row">
+                                                        <input
+                                                            type="text"
+                                                            className="ps-search-input ps-dns-text-input"
+                                                            placeholder="Name (e.g. NextDNS)"
+                                                            aria-label="Custom DNS provider name"
+                                                            value={customDnsName}
+                                                            onChange={e => {
+                                                                setCustomDnsName(e.target.value);
+                                                                if (customDnsError) setCustomDnsError(null);
+                                                            }}
+                                                        />
+                                                        <input
+                                                            type="text"
+                                                            className="ps-search-input ps-dns-text-input"
+                                                            placeholder="DoT hostname (optional)"
+                                                            aria-label="Custom DoT hostname"
+                                                            value={customDnsDot}
+                                                            onChange={e => {
+                                                                setCustomDnsDot(e.target.value);
+                                                                if (customDnsError) setCustomDnsError(null);
+                                                            }}
+                                                        />
+                                                    </div>
+                                                    <div className="ps-custom-dns-submit-row">
+                                                        <input
+                                                            type="url"
+                                                            className="ps-search-input ps-dns-text-input"
+                                                            placeholder="https://dns.example.com/dns-query"
+                                                            aria-label="Custom HTTPS DoH endpoint URL"
+                                                            value={customDnsDoh}
+                                                            onChange={e => {
+                                                                setCustomDnsDoh(e.target.value);
+                                                                if (customDnsError) setCustomDnsError(null);
+                                                            }}
+                                                        />
+                                                        <button
+                                                            type="submit"
+                                                            className="ps-btn ps-btn-active-blue ps-dns-add-btn"
+                                                            disabled={isSavingCustomDns || !customDnsName.trim() || !customDnsDoh.trim()}
+                                                        >
+                                                            {isSavingCustomDns ? "Saving..." : "Add & Use"}
+                                                        </button>
+                                                    </div>
+                                                    {customDnsError && (
+                                                        <div className="ps-dns-form-error" role="alert">{customDnsError}</div>
+                                                    )}
+                                                </form>
+
+                                                {customProviderEntries.length > 0 && (
+                                                    <div className="ps-custom-dns-list">
+                                                        {customProviderEntries.map(([name, cfg]) => (
+                                                            <div key={name} className="ps-host-rule-row">
+                                                                <div className="ps-custom-dns-item-info">
+                                                                    <span className="ps-host-rule-domain">{name}</span>
+                                                                    <span className="ps-custom-dns-item-url ps-mono" title={cfg.doh}>{cfg.doh}</span>
+                                                                </div>
+                                                                <button
+                                                                    type="button"
+                                                                    className="ps-btn ps-btn-compact ps-btn-subtle"
+                                                                    onClick={() => handleRemoveCustomDns(name)}
+                                                                >
+                                                                    Remove
+                                                                </button>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="ps-disclosure">
+                                        <button
+                                            type="button"
+                                            className="ps-disclosure-trigger"
+                                            aria-expanded={dnsSettingsExpanded}
+                                            onClick={() => setDnsSettingsExpanded(prev => !prev)}
+                                        >
+                                            <span className="ps-disclosure-title">
+                                                Resolver Settings
+                                                <span className={`ps-badge ps-badge-xs ${dnsSettings.strictMode ? "ps-badge-blue" : "ps-badge-muted"}`}>
+                                                    {dnsSettings.strictMode ? "Strict" : "Auto"} · {formatTimeoutLabel(dnsSettings.timeoutMs)}
+                                                </span>
+                                            </span>
+                                            <svg
+                                                className={`ps-custom-select-chevron ${dnsSettingsExpanded ? "ps-chevron-rotated" : ""}`}
+                                                width="14"
+                                                height="14"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                strokeWidth="2"
+                                                strokeLinecap="round"
+                                                strokeLinejoin="round"
+                                            >
+                                                <polyline points="6 9 12 15 18 9" />
+                                            </svg>
+                                        </button>
+
+                                        {dnsSettingsExpanded && (
+                                            <div className="ps-disclosure-body">
+                                                <button
+                                                    type="button"
+                                                    role="switch"
+                                                    aria-checked={dnsSettings.strictMode}
+                                                    aria-label="Toggle strict encrypted DNS mode"
+                                                    className={`ps-toggle-row ps-toggle-row-compact${dnsSettings.strictMode ? " ps-toggle-row-warning" : ""}`}
+                                                    onClick={() => handleUpdateDnsSettings(
+                                                        { strictMode: !dnsSettings.strictMode },
+                                                        !dnsSettings.strictMode
+                                                            ? "Strict encrypted DNS enabled."
+                                                            : "Automatic encrypted DNS mode restored."
+                                                    )}
+                                                >
+                                                    <span className="ps-toggle-info">
+                                                        <span className="ps-toggle-title-row">
+                                                            <span className="ps-toggle-title">Strict encrypted mode</span>
+                                                            <span className={`ps-badge ps-badge-xs ${dnsSettings.strictMode ? "ps-badge-blue" : "ps-badge-muted"}`}>
+                                                                No plaintext fallback
+                                                            </span>
+                                                        </span>
+                                                        <span className="ps-toggle-desc">Refuse fallback to unencrypted system DNS. Lookups fail if DoH is unreachable.</span>
+                                                    </span>
+                                                    <span className={`ps-toggle-switch${dnsSettings.strictMode ? " ps-toggle-switch-on" : ""}`} aria-hidden="true">
+                                                        <span className="ps-toggle-knob" />
+                                                    </span>
+                                                </button>
+
+                                                <div className="ps-dns-setting-block" ref={secondarySelectRef}>
+                                                    <div className="ps-dns-setting-head">
+                                                        <label className="ps-label" htmlFor="ps-secondary-dns-trigger">Backup DoH provider</label>
+                                                        <span className="ps-dns-setting-hint">Optional encrypted failover</span>
+                                                    </div>
+                                                    <div className="ps-custom-select-wrapper">
+                                                        <button
+                                                            id="ps-secondary-dns-trigger"
+                                                            type="button"
+                                                            aria-haspopup="listbox"
+                                                            aria-expanded={isSecondaryDnsOpen}
+                                                            className={`ps-custom-select-trigger ps-select-compact ${isSecondaryDnsOpen ? "ps-custom-select-open" : ""}`}
+                                                            onClick={() => setIsSecondaryDnsOpen(prev => !prev)}
+                                                        >
+                                                            <span className="ps-custom-select-value">
+                                                                {dnsSettings.secondaryProviderName || "None (primary only)"}
+                                                            </span>
+                                                            <svg
+                                                                className={`ps-custom-select-chevron ${isSecondaryDnsOpen ? "ps-chevron-rotated" : ""}`}
+                                                                width="14"
+                                                                height="14"
+                                                                viewBox="0 0 24 24"
+                                                                fill="none"
+                                                                stroke="currentColor"
+                                                                strokeWidth="2"
+                                                                strokeLinecap="round"
+                                                                strokeLinejoin="round"
+                                                            >
+                                                                <polyline points="6 9 12 15 18 9" />
+                                                            </svg>
+                                                        </button>
+
+                                                        {isSecondaryDnsOpen && (
+                                                            <div className="ps-custom-select-menu" role="listbox">
+                                                                <button
+                                                                    type="button"
+                                                                    role="option"
+                                                                    aria-selected={dnsSettings.secondaryProviderName === null}
+                                                                    className={`ps-custom-select-item ${dnsSettings.secondaryProviderName === null ? "ps-custom-select-item-selected" : ""}`}
+                                                                    onClick={() => {
+                                                                        handleUpdateDnsSettings({ secondaryProviderName: null });
+                                                                        setIsSecondaryDnsOpen(false);
+                                                                    }}
+                                                                >
+                                                                    <span>None (primary only)</span>
+                                                                    {dnsSettings.secondaryProviderName === null && (
+                                                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                                                            <polyline points="20 6 9 17 4 12" />
+                                                                        </svg>
+                                                                    )}
+                                                                </button>
+                                                                {secondaryCandidates.map(name => {
+                                                                    const isSelected = dnsSettings.secondaryProviderName === name;
+                                                                    const latency = getLatencyBadge(dnsLatencies[name]);
+                                                                    return (
+                                                                        <button
+                                                                            type="button"
+                                                                            role="option"
+                                                                            aria-selected={isSelected}
+                                                                            key={name}
+                                                                            className={`ps-custom-select-item ${isSelected ? "ps-custom-select-item-selected" : ""}`}
+                                                                            onClick={() => {
+                                                                                handleUpdateDnsSettings({ secondaryProviderName: name });
+                                                                                setIsSecondaryDnsOpen(false);
+                                                                            }}
+                                                                        >
+                                                                            <span className="ps-custom-select-value">{name}</span>
+                                                                            <span className="ps-select-item-meta">
+                                                                                {latency && (
+                                                                                    <span className={`ps-latency-pill ps-latency-${latency.tone}`}>
+                                                                                        {latency.text}
+                                                                                    </span>
+                                                                                )}
+                                                                                {isSelected && (
+                                                                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                                                                        <polyline points="20 6 9 17 4 12" />
+                                                                                    </svg>
+                                                                                )}
+                                                                            </span>
+                                                                        </button>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                </div>
+
+                                                <div className="ps-dns-pills-grid">
+                                                    <div className="ps-dns-setting-block">
+                                                        <span className="ps-label">Query timeout</span>
+                                                        <div className="ps-pill-group" role="group" aria-label="DNS query timeout">
+                                                            {DNS_TIMEOUT_OPTIONS.map(ms => (
+                                                                <button
+                                                                    key={ms}
+                                                                    type="button"
+                                                                    aria-pressed={dnsSettings.timeoutMs === ms}
+                                                                    className={`ps-pill-btn${dnsSettings.timeoutMs === ms ? " ps-pill-btn-active" : ""}`}
+                                                                    onClick={() => handleUpdateDnsSettings({ timeoutMs: ms })}
+                                                                >
+                                                                    {formatTimeoutLabel(ms)}
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="ps-dns-setting-block">
+                                                        <span className="ps-label">Diagnostic cache TTL</span>
+                                                        <div className="ps-pill-group" role="group" aria-label="DNS diagnostic cache TTL">
+                                                            {DNS_TTL_OPTIONS.map(min => (
+                                                                <button
+                                                                    key={min}
+                                                                    type="button"
+                                                                    aria-pressed={dnsSettings.ttlMinutes === min}
+                                                                    className={`ps-pill-btn${dnsSettings.ttlMinutes === min ? " ps-pill-btn-active" : ""}`}
+                                                                    onClick={() => handleUpdateDnsSettings({ ttlMinutes: min })}
+                                                                >
+                                                                    {min}m
+                                                                </button>
+                                                            ))}
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                <button
+                                                    type="button"
+                                                    role="switch"
+                                                    aria-checked={dnsSettings.showNotifications}
+                                                    aria-label="Toggle DNS status notifications"
+                                                    className="ps-toggle-row ps-toggle-row-compact"
+                                                    onClick={() => handleUpdateDnsSettings({ showNotifications: !dnsSettings.showNotifications })}
+                                                >
+                                                    <span className="ps-toggle-info">
+                                                        <span className="ps-toggle-title">Status notifications</span>
+                                                        <span className="ps-toggle-desc">Show toast notifications when encrypted DNS changes or fails verification.</span>
+                                                    </span>
+                                                    <span className={`ps-toggle-switch${dnsSettings.showNotifications ? " ps-toggle-switch-on" : ""}`} aria-hidden="true">
+                                                        <span className="ps-toggle-knob" />
+                                                    </span>
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
                             </div>
                         </Card>
                     </div>

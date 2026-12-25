@@ -254,6 +254,8 @@ test("guard event details open the selected row and distinguish observation from
         "@webpack/common": {
             Modal: "modal",
             openModal: (render: (props: object) => unknown) => { modal = render({}); },
+            showToast: () => undefined,
+            Toasts: { Type: { MESSAGE: 0, SUCCESS: 1, FAILURE: 2 } },
             React: {
                 createElement: (type: unknown, props: object | null, ...children: unknown[]) =>
                     typeof type === "function"
@@ -297,4 +299,153 @@ test("guard event details open the selected row and distinguish observation from
     blocked.onKeyDown({ key: "Enter", preventDefault });
     assert.equal(preventDefault.mock.callCount(), 1);
     assert.equal(explanation(), "The Remote Code Guard blocked a request that could load remote code.");
+});
+
+test("PrivacySecurityPanel is decoupled from CustomDNS and includes DNS.SB without Mullvad", () => {
+    const source = readFileSync(new URL("../src/components/settings/PrivacySecurityPanel.tsx", import.meta.url), "utf8");
+    assert.equal(/plugins\.CustomDNS|\bCustomDNS\b/.test(source), false, "PrivacySecurityPanel must not reference CustomDNS");
+    assert.equal(/Rewrite Fetch URLs/i.test(source), false, "Rewrite Fetch URLs toggle must be removed");
+    assert.equal(/Mullvad/i.test(source), false, "Dead Mullvad presets must stay removed");
+    assert.equal(source.includes("\"DNS.SB\""), true, "DNS.SB encrypted preset should be listed");
+});
+
+test("dnsResolver validates HTTPS custom endpoints, supports strict mode, backup DoH, and persists settings", async () => {
+    const files = new Map<string, string>();
+    const resolverCalls: Array<{ enableBuiltInResolver?: boolean; secureDnsMode?: string; secureDnsServers?: string[]; }> = [];
+    const dohQueries: Array<{ url: string; host: string; timeoutMs: number; }> = [];
+    let failUrl: string | null = null;
+
+    const dnsSource = readFileSync(new URL("../src/main/privacy/dnsResolver.ts", import.meta.url), "utf8");
+    const compiled = transformSync(dnsSource, { loader: "ts", format: "cjs" }).code;
+
+    function loadDnsModule() {
+        const mod = { exports: {} as Record<string, any> };
+        const fakeRequire = (id: string) => {
+            if (id === "electron") {
+                return {
+                    app: {
+                        isReady: () => true,
+                        whenReady: () => Promise.resolve(),
+                        configureHostResolver: (opts: { enableBuiltInResolver?: boolean; secureDnsMode?: string; secureDnsServers?: string[]; }) => {
+                            resolverCalls.push(opts);
+                        }
+                    },
+                    net: { fetch: async () => new Response() }
+                };
+            }
+            if (id === "fs") {
+                return {
+                    existsSync: (p: string) => files.has(p),
+                    mkdirSync: () => undefined,
+                    readFileSync: (p: string) => files.get(p) ?? "",
+                    writeFileSync: (p: string, content: string) => { files.set(p, content); }
+                };
+            }
+            if (id === "path") {
+                return { join: (...parts: string[]) => parts.join("/") };
+            }
+            if (id === "tls") {
+                return { connect: () => { throw new Error("not used"); } };
+            }
+            if (id === "../utils/constants") {
+                return { SETTINGS_DIR: "/virtual/settings" };
+            }
+            if (id === "./dohWire") {
+                return {
+                    buildDnsQuery: () => Buffer.alloc(0),
+                    parseDnsAnswer: () => null,
+                    queryDoH: async (_fetch: unknown, url: string, host: string, timeoutMs: number) => {
+                        dohQueries.push({ url, host, timeoutMs });
+                        if (failUrl === url) throw new Error("simulated timeout");
+                        return "162.159.135.232";
+                    }
+                };
+            }
+            throw new Error(`Unexpected require: ${id}`);
+        };
+        runInNewContext(compiled, {
+            module: mod,
+            exports: mod.exports,
+            require: fakeRequire,
+            URL,
+            Buffer,
+            AbortController,
+            console,
+            setTimeout,
+            clearTimeout
+        });
+        return mod.exports;
+    }
+
+    const { DNS_PROVIDERS, validateCustomEndpoint, dnsResolver } = loadDnsModule();
+    assert.ok(DNS_PROVIDERS["DNS.SB"]);
+    assert.equal(DNS_PROVIDERS["DNS.SB"].doh, "https://doh.dns.sb/dns-query");
+    assert.equal(Object.keys(DNS_PROVIDERS).some(k => /mullvad/i.test(k)), false);
+
+    assert.equal(validateCustomEndpoint("Plain", "http://1.1.1.1/dns-query").ok, false);
+    assert.equal(validateCustomEndpoint("RawIP", "9.9.9.9").ok, false);
+    assert.equal(validateCustomEndpoint("Quad9", "https://dns.example.com/dns-query").ok, false);
+    assert.equal(validateCustomEndpoint("BadDot", "https://dns.example.com/dns-query", "not a host").ok, false);
+    const clone = <T>(val: T): T => JSON.parse(JSON.stringify(val));
+
+    assert.deepEqual(
+        clone(validateCustomEndpoint("My DoH", "https://dns.nextdns.io/abc123", "abc123.dns.nextdns.io")),
+        { ok: true, name: "My DoH", doh: "https://dns.nextdns.io/abc123", dot: "abc123.dns.nextdns.io" }
+    );
+
+    const addRes = await dnsResolver.addCustomEndpoint("My DoH", "https://dns.nextdns.io/abc123", "abc123.dns.nextdns.io");
+    assert.equal(addRes.ok, true);
+    assert.equal(addRes.applied, true);
+    assert.equal(dnsResolver.getSelectedProviderName(), "My DoH");
+    assert.equal(dnsResolver.getAllProviders()["My DoH"].custom, true);
+
+    const updated = await dnsResolver.updateSettings({
+        strictMode: true,
+        secondaryProviderName: "DNS.SB",
+        timeoutMs: 5000,
+        ttlMinutes: 30,
+        showNotifications: false
+    });
+    assert.equal(updated.strictMode, true);
+    assert.equal(updated.secondaryProviderName, "DNS.SB");
+    assert.equal(updated.timeoutMs, 5000);
+    assert.equal(updated.ttlMinutes, 30);
+    assert.equal(updated.showNotifications, false);
+
+    const lastCall = resolverCalls[resolverCalls.length - 1];
+    assert.deepEqual(clone(lastCall), {
+        enableBuiltInResolver: true,
+        secureDnsMode: "secure",
+        secureDnsServers: ["https://dns.nextdns.io/abc123", "https://doh.dns.sb/dns-query"]
+    });
+
+    // Failover uses configured backup provider and timeoutMs
+    dohQueries.length = 0;
+    failUrl = "https://dns.nextdns.io/abc123";
+    const resolved = await dnsResolver.resolveHostname("gateway.discord.gg");
+    assert.equal(resolved, "162.159.135.232");
+    assert.deepEqual(
+        dohQueries.map(q => [q.url, q.timeoutMs]),
+        [
+            ["https://dns.nextdns.io/abc123", 5000],
+            ["https://doh.dns.sb/dns-query", 5000]
+        ]
+    );
+    failUrl = null;
+
+    // Settings reload from disk
+    const reloaded = loadDnsModule().dnsResolver;
+    assert.equal(reloaded.getSelectedProviderName(), "My DoH");
+    assert.deepEqual(clone(reloaded.getSettings()), {
+        strictMode: true,
+        secondaryProviderName: "DNS.SB",
+        timeoutMs: 5000,
+        ttlMinutes: 30,
+        showNotifications: false
+    });
+
+    // Removing active custom endpoint falls back to Cloudflare 1.1.1.1
+    assert.equal(await dnsResolver.removeCustomEndpoint("My DoH"), true);
+    assert.equal(dnsResolver.getSelectedProviderName(), "Cloudflare 1.1.1.1");
+    assert.equal(dnsResolver.getAllProviders()["My DoH"], undefined);
 });

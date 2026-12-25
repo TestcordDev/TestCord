@@ -7,7 +7,7 @@
 import { IpcEvents } from "@shared/IpcEvents";
 import { ipcMain } from "electron";
 
-import { dnsResolver } from "./dnsResolver";
+import { dnsResolver, type DnsSettingsSnapshot } from "./dnsResolver";
 import { trafficGuard } from "./trafficGuard";
 
 export function registerPrivacyIpcHandlers() {
@@ -28,6 +28,7 @@ export function registerPrivacyIpcHandlers() {
             dnsLastError: dnsResolver.getLastError(),
             dnsLatencies: dnsResolver.getLatencies(),
             dnsCacheStats: dnsResolver.getCacheStats(),
+            dnsSettings: dnsResolver.getSettings(),
             dnsDiagnosticLogs: dnsResolver.getDiagnosticLogs()
         };
     });
@@ -70,8 +71,16 @@ export function registerPrivacyIpcHandlers() {
         return dnsResolver.setEnabled(enabled);
     });
 
-    ipcMain.handle(IpcEvents.PRIVACY_ADD_CUSTOM_DNS, (_, name: string, doh: string, fallback: string) => {
-        return dnsResolver.addCustomEndpoint(name, doh, fallback);
+    ipcMain.handle(IpcEvents.PRIVACY_ADD_CUSTOM_DNS, (_, name: string, doh: string, dot?: string) => {
+        return dnsResolver.addCustomEndpoint(name, doh, dot);
+    });
+
+    ipcMain.handle(IpcEvents.PRIVACY_REMOVE_CUSTOM_DNS, (_, name: string) => {
+        return dnsResolver.removeCustomEndpoint(name);
+    });
+
+    ipcMain.handle(IpcEvents.PRIVACY_UPDATE_DNS_SETTINGS, (_, patch: Partial<DnsSettingsSnapshot>) => {
+        return dnsResolver.updateSettings(patch ?? {});
     });
 
     ipcMain.handle(IpcEvents.PRIVACY_PING_LATENCIES, async () => {

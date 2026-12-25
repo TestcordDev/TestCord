@@ -898,6 +898,193 @@
     color: var(--brand-experiment, var(--background-brand, #5865f2));
 }
 
+.ps-custom-select-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.ps-custom-select-row > .ps-custom-select-item {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.ps-select-trigger-main,
+.ps-select-item-main,
+.ps-select-item-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.ps-select-item-meta {
+    flex-shrink: 0;
+}
+
+.ps-select-delete-btn {
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-subtle, var(--text-muted, #949ba4));
+    font-size: 11px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.ps-select-delete-btn:hover {
+    background: color-mix(in srgb, var(--status-danger, #f23f43) 18%, transparent);
+    color: var(--status-danger, #f23f43);
+}
+
+.ps-latency-pill {
+    font-family: var(--font-code, Consolas, monospace);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 14px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.ps-latency-fast {
+    background: rgb(35 165 90 / 15%);
+    color: var(--status-positive, #23a55a);
+}
+
+.ps-latency-medium {
+    background: rgb(240 178 50 / 16%);
+    color: var(--status-warning, #f0b232);
+}
+
+.ps-latency-slow,
+.ps-latency-error {
+    background: rgb(242 63 67 / 14%);
+    color: var(--status-danger, #f23f43);
+}
+
+.ps-sc-disclosures {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ps-custom-dns-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ps-custom-dns-row,
+.ps-custom-dns-submit-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.ps-dns-text-input {
+    padding: 6px 9px;
+    min-width: 0;
+    flex: 1 1 0;
+}
+
+.ps-dns-add-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.ps-dns-form-error {
+    font-size: 11px;
+    color: var(--status-danger, #f23f43);
+    line-height: 1.35;
+}
+
+.ps-custom-dns-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 2px;
+}
+
+.ps-custom-dns-item-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.ps-custom-dns-item-url {
+    font-size: 10.5px;
+    color: var(--text-subtle, var(--text-muted, #949ba4));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ps-dns-setting-block {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+}
+
+.ps-dns-setting-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.ps-dns-setting-hint {
+    font-size: 10.5px;
+    color: var(--text-subtle, var(--text-muted, #949ba4));
+}
+
+.ps-dns-pills-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.ps-pill-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.ps-pill-btn {
+    flex: 1 1 auto;
+    min-height: 26px;
+    padding: 0 7px;
+    border-radius: 5px;
+    border: 1px solid var(--border-subtle);
+    background: var(--background-secondary);
+    color: var(--text-subtle, var(--text-muted, #949ba4));
+    font-family: var(--font-code, Consolas, monospace);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.ps-pill-btn:hover {
+    background: var(--background-modifier-hover);
+    color: var(--text-strong, var(--header-primary, #f2f3f5));
+}
+
+.ps-pill-btn-active {
+    background: color-mix(in srgb, var(--brand-experiment, var(--background-brand, #5865f2)) 22%, transparent);
+    border-color: color-mix(in srgb, var(--brand-experiment, var(--background-brand, #5865f2)) 55%, var(--border-subtle));
+    color: var(--text-strong, var(--header-primary, #f2f3f5));
+}
+
 .ps-meta-table {
     display: flex;
     flex-direction: column;
@@ -1304,6 +1491,14 @@
     gap: 6px;
     padding: 8px 10px 10px;
     border-top: 1px solid var(--border-subtle);
+}
+
+.ps-sc-disclosures .ps-disclosure {
+    overflow: visible;
+}
+
+.ps-sc-disclosures .ps-disclosure-trigger {
+    border-radius: 7px;
 }
 
 .ps-host-rule-row {
@@ -2228,6 +2423,8 @@
 .ps-disclosure-trigger:focus-visible,
 .ps-custom-select-trigger:focus-visible,
 .ps-custom-select-item:focus-visible,
+.ps-select-delete-btn:focus-visible,
+.ps-pill-btn:focus-visible,
 .ps-summary-badge-interactive:focus-visible,
 .ps-alert-dismiss:focus-visible,
 .ps-host-action-btn:focus-visible,
@@ -2288,5 +2485,15 @@
     .ps-category-select,
     .ps-limit-select {
         flex: 1 1 120px;
+    }
+
+    .ps-dns-pills-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .ps-custom-dns-row,
+    .ps-custom-dns-submit-row {
+        flex-direction: column;
+        align-items: stretch;
     }
 }

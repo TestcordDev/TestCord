@@ -15,25 +15,91 @@ import { buildDnsQuery, parseDnsAnswer, queryDoH as queryDoHOverFetch } from "./
 const PRIVACY_SETTINGS_FILE = join(SETTINGS_DIR, "privacy.json");
 
 const VERIFY_HOSTNAME = "discord.com";
-const VERIFY_TIMEOUT_MS = 2000;
+const DEFAULT_TIMEOUT_MS = 3000;
+const MIN_TIMEOUT_MS = 1000;
+const MAX_TIMEOUT_MS = 15000;
+const DEFAULT_TTL_MINUTES = 15;
+const MIN_TTL_MINUTES = 1;
+const MAX_TTL_MINUTES = 60;
+const MAX_CUSTOM_NAME_LENGTH = 64;
+const DOT_HOST_REGEX = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/i;
 
 export interface DnsProviderConfig {
     doh: string;
     fallback: string;
     dot?: string;
+    custom?: boolean;
+}
+
+export interface DnsSettingsSnapshot {
+    strictMode: boolean;
+    secondaryProviderName: string | null;
+    timeoutMs: number;
+    ttlMinutes: number;
+    showNotifications: boolean;
+}
+
+export interface CustomEndpointResult {
+    ok: boolean;
+    applied?: boolean;
+    error?: string;
+}
+
+export function validateCustomEndpoint(
+    rawName: string,
+    rawDoh: string,
+    rawDot?: string
+): { ok: true; name: string; doh: string; dot?: string; } | { ok: false; error: string; } {
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    const doh = typeof rawDoh === "string" ? rawDoh.trim() : "";
+    const dot = typeof rawDot === "string" ? rawDot.trim() : "";
+
+    if (!name) {
+        return { ok: false, error: "Enter a name for the custom DNS provider." };
+    }
+    if (name.length > MAX_CUSTOM_NAME_LENGTH) {
+        return { ok: false, error: `Provider name must be ${MAX_CUSTOM_NAME_LENGTH} characters or fewer.` };
+    }
+    if (Object.hasOwn(DNS_PROVIDERS, name)) {
+        return { ok: false, error: "A built-in DNS provider already uses that name." };
+    }
+    if (!doh) {
+        return { ok: false, error: "Enter an encrypted HTTPS DoH endpoint URL." };
+    }
+
+    let parsed: URL;
+    try {
+        parsed = new URL(doh);
+    } catch {
+        return { ok: false, error: "Enter a valid HTTPS DoH URL." };
+    }
+
+    if (parsed.protocol !== "https:") {
+        return { ok: false, error: "DoH endpoint must use https:// for encrypted DNS." };
+    }
+    if (!parsed.hostname || parsed.username || parsed.password) {
+        return { ok: false, error: "Enter a valid HTTPS DoH URL without embedded credentials." };
+    }
+
+    if (dot && !DOT_HOST_REGEX.test(dot)) {
+        return { ok: false, error: "Enter a valid DoT hostname such as dns.example.com." };
+    }
+
+    return {
+        ok: true,
+        name,
+        doh: parsed.toString(),
+        dot: dot || undefined
+    };
 }
 
 export const DNS_PROVIDERS: Record<string, DnsProviderConfig> = {
     "Cloudflare 1.1.1.1": { doh: "https://cloudflare-dns.com/dns-query", fallback: "1.1.1.1", dot: "cloudflare-dns.com" },
     "Cloudflare Security (Malware)": { doh: "https://security.cloudflare-dns.com/dns-query", fallback: "1.1.1.2", dot: "security.cloudflare-dns.com" },
     "Cloudflare Family": { doh: "https://family.cloudflare-dns.com/dns-query", fallback: "1.1.1.3", dot: "family.cloudflare-dns.com" },
-    "Mullvad Adblock": { doh: "https://adblock.dns.mullvad.net/dns-query", fallback: "194.242.2.3", dot: "adblock.dns.mullvad.net" },
-    "Mullvad Base": { doh: "https://base.dns.mullvad.net/dns-query", fallback: "194.242.2.4", dot: "base.dns.mullvad.net" },
-    "Mullvad Extended": { doh: "https://extended.dns.mullvad.net/dns-query", fallback: "194.242.2.5", dot: "extended.dns.mullvad.net" },
-    "Mullvad Family": { doh: "https://family.dns.mullvad.net/dns-query", fallback: "194.242.2.6", dot: "family.dns.mullvad.net" },
-    "Mullvad All": { doh: "https://all.dns.mullvad.net/dns-query", fallback: "194.242.2.9", dot: "all.dns.mullvad.net" },
     "Quad9": { doh: "https://dns.quad9.net/dns-query", fallback: "9.9.9.9", dot: "dns.quad9.net" },
     "Quad9 ECS": { doh: "https://dns11.quad9.net/dns-query", fallback: "9.9.9.11", dot: "dns11.quad9.net" },
+    "DNS.SB": { doh: "https://doh.dns.sb/dns-query", fallback: "185.222.222.222", dot: "dot.sb" },
     "AdGuard Default": { doh: "https://dns.adguard-dns.com/dns-query", fallback: "94.140.14.14", dot: "dns.adguard-dns.com" },
     "AdGuard Family": { doh: "https://family.adguard-dns.com/dns-query", fallback: "94.140.14.15", dot: "family.adguard-dns.com" },
     "AdGuard Unfiltered": { doh: "https://unfiltered.adguard-dns.com/dns-query", fallback: "94.140.14.140", dot: "unfiltered.adguard-dns.com" },
@@ -58,11 +124,15 @@ export interface DnsDiagnosticLog {
 
 class DnsResolverEngine {
     private selectedProviderName: string = "Cloudflare 1.1.1.1";
+    private secondaryProviderName: string | null = null;
     private customEndpoints: Record<string, DnsProviderConfig> = {};
     private latencies: Record<string, number> = {};
     private cache = new Map<string, DnsCacheEntry>();
     private cacheMaxCapacity = 256;
-    private ttlMinutes = 15;
+    private ttlMinutes = DEFAULT_TTL_MINUTES;
+    private timeoutMs = DEFAULT_TIMEOUT_MS;
+    private strictMode = false;
+    private showNotifications = true;
     private cacheHits = 0;
     private cacheMisses = 0;
     private diagnosticLogs: DnsDiagnosticLog[] = [];
@@ -72,13 +142,33 @@ class DnsResolverEngine {
     private settingsLoaded = false;
     private dnsEnabled = true;
     private appliedDns = false;
-    private appliedDohUrl: string | null = null;
+    private appliedResolverSignature: string | null = null;
     private applyGeneration = 0;
     private lastApplyError: string | null = null;
 
     constructor() {
         this.loadSettings();
-        this.addLog("info", `Encrypted DNS Resolver initialized. Opt-in: ${this.dnsEnabled ? "enabled" : "disabled"} (provider: ${this.selectedProviderName}).`);
+        this.addLog("info", `Encrypted DNS Resolver initialized. Opt-in: ${this.dnsEnabled ? "enabled" : "disabled"} (provider: ${this.selectedProviderName}, mode: ${this.getSecureDnsMode()}).`);
+    }
+
+    private getSecureDnsMode(): "secure" | "automatic" {
+        return this.strictMode ? "secure" : "automatic";
+    }
+
+    private getConfiguredEndpoints(): { primary: DnsProviderConfig; secondary: DnsProviderConfig | null; servers: string[]; } {
+        const providers = this.getAllProviders();
+        const primary = providers[this.selectedProviderName] || DNS_PROVIDERS["Cloudflare 1.1.1.1"];
+        const secondary = this.secondaryProviderName && this.secondaryProviderName !== this.selectedProviderName
+            ? (providers[this.secondaryProviderName] ?? null)
+            : null;
+        const servers = secondary && secondary.doh !== primary.doh
+            ? [primary.doh, secondary.doh]
+            : [primary.doh];
+        return { primary, secondary, servers };
+    }
+
+    private buildResolverSignature(mode: "secure" | "automatic", servers: string[]): string {
+        return `${mode}|${servers.join(",")}`;
     }
 
     public init() {
@@ -107,25 +197,26 @@ class DnsResolverEngine {
             return;
         }
 
-        const providers = this.getAllProviders();
-        const primary = providers[this.selectedProviderName] || DNS_PROVIDERS["Cloudflare 1.1.1.1"];
+        const { primary, secondary, servers } = this.getConfiguredEndpoints();
+        const mode = this.getSecureDnsMode();
+        const signature = this.buildResolverSignature(mode, servers);
         const generation = ++this.applyGeneration;
 
-        // Apply automatic DoH synchronously during app.whenReady() before Discord opens
+        // Apply DoH synchronously during app.whenReady() before Discord opens
         // its window and starts loading guild icons from cdn.discordapp.com. Waiting on an
         // async probe first causes configureHostResolver() to fire mid-load and reset active
         // HTTP/2 & QUIC streams with net::ERR_CONNECTION_CLOSED.
-        if (this.appliedDohUrl !== primary.doh) {
+        if (this.appliedResolverSignature !== signature) {
             try {
                 app.configureHostResolver({
                     enableBuiltInResolver: true,
-                    secureDnsMode: "automatic",
-                    secureDnsServers: [primary.doh]
+                    secureDnsMode: mode,
+                    secureDnsServers: servers
                 });
-                this.appliedDohUrl = primary.doh;
+                this.appliedResolverSignature = signature;
                 this.appliedDns = true;
                 this.lastApplyError = null;
-                this.addLog("info", `Applied Encrypted DNS (DoH) to Electron session in AUTOMATIC mode: ${primary.doh}`);
+                this.addLog("info", `Applied Encrypted DNS (DoH) to Electron session in ${mode.toUpperCase()} mode: ${servers.join(", ")}`);
             } catch (e: unknown) {
                 const message = e instanceof Error ? e.message : String(e);
                 this.appliedDns = false;
@@ -136,14 +227,24 @@ class DnsResolverEngine {
             }
         }
 
-        void this.verifyStartupProvider(primary, generation);
+        void this.verifyStartupProvider(primary, secondary, generation);
     }
 
-    private async verifyStartupProvider(primary: DnsProviderConfig, generation: number): Promise<void> {
+    private async verifyStartupProvider(primary: DnsProviderConfig, secondary: DnsProviderConfig | null, generation: number): Promise<void> {
         const verificationError = await this.verifyProvider(primary);
         if (generation !== this.applyGeneration || !this.dnsEnabled) return;
 
         if (verificationError) {
+            if (secondary && secondary.doh !== primary.doh) {
+                const secondaryError = await this.verifyProvider(secondary);
+                if (generation !== this.applyGeneration || !this.dnsEnabled) return;
+                if (!secondaryError) {
+                    this.appliedDns = true;
+                    this.lastApplyError = null;
+                    this.addLog("warn", `${verificationError} Backup encrypted DNS (${secondary.doh}) verified and active.`);
+                    return;
+                }
+            }
             this.appliedDns = false;
             this.lastApplyError = verificationError;
             this.addLog("error", `${verificationError} Keeping the system resolver.`);
@@ -153,13 +254,14 @@ class DnsResolverEngine {
     }
 
     private async verifyProvider(config: DnsProviderConfig): Promise<string | null> {
+        const { timeoutMs } = this;
         const settle = <T>(promise: Promise<T>): Promise<T> => new Promise((resolve, reject) => {
-            const timer = setTimeout(() => reject(new Error(`Verification timed out after ${VERIFY_TIMEOUT_MS}ms.`)), VERIFY_TIMEOUT_MS + 1000);
+            const timer = setTimeout(() => reject(new Error(`Verification timed out after ${timeoutMs}ms.`)), timeoutMs + 1000);
             promise.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
         });
 
         try {
-            const address = await settle(this.queryDoH(config.doh, VERIFY_HOSTNAME, VERIFY_TIMEOUT_MS));
+            const address = await settle(this.queryDoH(config.doh, VERIFY_HOSTNAME, timeoutMs));
             if (address) return null;
             return `The encrypted DNS provider (${config.doh}) did not return an address for ${VERIFY_HOSTNAME}.`;
         } catch (e: unknown) {
@@ -184,8 +286,9 @@ class DnsResolverEngine {
             return false;
         }
 
-        const providers = this.getAllProviders();
-        const primary = providers[this.selectedProviderName] || DNS_PROVIDERS["Cloudflare 1.1.1.1"];
+        const { primary, servers } = this.getConfiguredEndpoints();
+        const mode = this.getSecureDnsMode();
+        const signature = this.buildResolverSignature(mode, servers);
 
         const verificationError = await this.verifyProvider(primary);
         if (generation !== this.applyGeneration || !this.dnsEnabled) return false;
@@ -199,7 +302,7 @@ class DnsResolverEngine {
             return false;
         }
 
-        if (this.appliedDohUrl === primary.doh) {
+        if (this.appliedResolverSignature === signature) {
             this.lastApplyError = null;
             this.appliedDns = true;
             return true;
@@ -208,13 +311,13 @@ class DnsResolverEngine {
         try {
             app.configureHostResolver({
                 enableBuiltInResolver: true,
-                secureDnsMode: "automatic",
-                secureDnsServers: [primary.doh]
+                secureDnsMode: mode,
+                secureDnsServers: servers
             });
-            this.appliedDohUrl = primary.doh;
+            this.appliedResolverSignature = signature;
             this.lastApplyError = null;
             this.appliedDns = true;
-            this.addLog("info", `Applied Encrypted DNS (DoH) to Electron session in AUTOMATIC mode: ${primary.doh}`);
+            this.addLog("info", `Applied Encrypted DNS (DoH) to Electron session in ${mode.toUpperCase()} mode: ${servers.join(", ")}`);
             return true;
         } catch (e: unknown) {
             const message = e instanceof Error ? e.message : String(e);
@@ -231,14 +334,51 @@ class DnsResolverEngine {
         try {
             if (existsSync(PRIVACY_SETTINGS_FILE)) {
                 const data = JSON.parse(readFileSync(PRIVACY_SETTINGS_FILE, "utf-8"));
-                if (data.selectedProviderName) {
+                if (typeof data.selectedProviderName === "string" && data.selectedProviderName) {
                     this.selectedProviderName = data.selectedProviderName;
                 }
-                if (data.customEndpoints) {
-                    this.customEndpoints = data.customEndpoints;
+                if (data.customEndpoints && typeof data.customEndpoints === "object") {
+                    const sanitized: Record<string, DnsProviderConfig> = {};
+                    for (const [key, val] of Object.entries(data.customEndpoints as Record<string, Partial<DnsProviderConfig>>)) {
+                        if (!val || typeof val.doh !== "string") continue;
+                        const checked = validateCustomEndpoint(key, val.doh, typeof val.dot === "string" ? val.dot : undefined);
+                        if (checked.ok) {
+                            sanitized[checked.name] = {
+                                doh: checked.doh,
+                                fallback: typeof val.fallback === "string" ? val.fallback.trim() : "",
+                                dot: checked.dot,
+                                custom: true
+                            };
+                        }
+                    }
+                    this.customEndpoints = sanitized;
                 }
                 if (typeof data.dnsEnabled === "boolean") {
                     this.dnsEnabled = data.dnsEnabled;
+                }
+                if (typeof data.strictMode === "boolean") {
+                    this.strictMode = data.strictMode;
+                }
+                if (typeof data.timeoutMs === "number" && Number.isFinite(data.timeoutMs)) {
+                    this.timeoutMs = Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, Math.round(data.timeoutMs)));
+                }
+                if (typeof data.ttlMinutes === "number" && Number.isFinite(data.ttlMinutes)) {
+                    this.ttlMinutes = Math.max(MIN_TTL_MINUTES, Math.min(MAX_TTL_MINUTES, Math.round(data.ttlMinutes)));
+                }
+                if (typeof data.showNotifications === "boolean") {
+                    this.showNotifications = data.showNotifications;
+                }
+                if (typeof data.secondaryProviderName === "string" && data.secondaryProviderName) {
+                    this.secondaryProviderName = data.secondaryProviderName;
+                } else {
+                    this.secondaryProviderName = null;
+                }
+                const allProviders = this.getAllProviders();
+                if (!allProviders[this.selectedProviderName]) {
+                    this.selectedProviderName = "Cloudflare 1.1.1.1";
+                }
+                if (this.secondaryProviderName && (!allProviders[this.secondaryProviderName] || this.secondaryProviderName === this.selectedProviderName)) {
+                    this.secondaryProviderName = null;
                 }
             }
         } catch (e) {
@@ -258,13 +398,86 @@ class DnsResolverEngine {
             const data = {
                 ...existingData,
                 selectedProviderName: this.selectedProviderName,
+                secondaryProviderName: this.secondaryProviderName,
                 customEndpoints: this.customEndpoints,
-                dnsEnabled: this.dnsEnabled
+                dnsEnabled: this.dnsEnabled,
+                strictMode: this.strictMode,
+                timeoutMs: this.timeoutMs,
+                ttlMinutes: this.ttlMinutes,
+                showNotifications: this.showNotifications
             };
             writeFileSync(PRIVACY_SETTINGS_FILE, JSON.stringify(data, null, 4));
         } catch (e) {
             console.error("[Privacy] Failed to save DNS settings", e);
         }
+    }
+
+    public getSettings(): DnsSettingsSnapshot {
+        return {
+            strictMode: this.strictMode,
+            secondaryProviderName: this.secondaryProviderName,
+            timeoutMs: this.timeoutMs,
+            ttlMinutes: this.ttlMinutes,
+            showNotifications: this.showNotifications
+        };
+    }
+
+    public async updateSettings(patch: Partial<DnsSettingsSnapshot>): Promise<DnsSettingsSnapshot & { applied: boolean; }> {
+        let shouldReapply = false;
+
+        if (typeof patch.strictMode === "boolean" && patch.strictMode !== this.strictMode) {
+            this.strictMode = patch.strictMode;
+            shouldReapply = true;
+            this.addLog("info", `Encrypted DNS mode set to ${this.strictMode ? "STRICT (DoH only)" : "AUTOMATIC (OS DNS fallback)"}.`);
+        }
+
+        if (patch.secondaryProviderName !== undefined) {
+            const candidate = typeof patch.secondaryProviderName === "string" && patch.secondaryProviderName.trim()
+                ? patch.secondaryProviderName.trim()
+                : null;
+            const allProviders = this.getAllProviders();
+            const validSecondary = candidate && candidate !== this.selectedProviderName && allProviders[candidate]
+                ? candidate
+                : null;
+            if (validSecondary !== this.secondaryProviderName) {
+                this.secondaryProviderName = validSecondary;
+                shouldReapply = true;
+                this.addLog("info", validSecondary
+                    ? `Backup encrypted DNS provider set to ${validSecondary}.`
+                    : "Backup encrypted DNS provider cleared.");
+            }
+        }
+
+        if (typeof patch.timeoutMs === "number" && Number.isFinite(patch.timeoutMs)) {
+            const clamped = Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, Math.round(patch.timeoutMs)));
+            if (clamped !== this.timeoutMs) {
+                this.timeoutMs = clamped;
+                this.addLog("info", `DNS query timeout set to ${clamped}ms.`);
+            }
+        }
+
+        if (typeof patch.ttlMinutes === "number" && Number.isFinite(patch.ttlMinutes)) {
+            const clamped = Math.max(MIN_TTL_MINUTES, Math.min(MAX_TTL_MINUTES, Math.round(patch.ttlMinutes)));
+            if (clamped !== this.ttlMinutes) {
+                this.ttlMinutes = clamped;
+                this.addLog("info", `DNS diagnostic cache TTL set to ${clamped} minutes.`);
+            }
+        }
+
+        if (typeof patch.showNotifications === "boolean" && patch.showNotifications !== this.showNotifications) {
+            this.showNotifications = patch.showNotifications;
+        }
+
+        this.saveSettings();
+
+        if (shouldReapply && this.dnsEnabled) {
+            await this.applyToElectronSession();
+        }
+
+        return {
+            ...this.getSettings(),
+            applied: this.appliedDns
+        };
     }
 
     public isEnabled(): boolean {
@@ -304,8 +517,8 @@ class DnsResolverEngine {
     }
 
     private disableElectronSession() {
-        if (this.appliedDohUrl === null) return;
-        this.appliedDohUrl = null;
+        if (this.appliedResolverSignature === null) return;
+        this.appliedResolverSignature = null;
         try {
             if (typeof app.configureHostResolver === "function") {
                 app.configureHostResolver({ enableBuiltInResolver: true });
@@ -321,7 +534,11 @@ class DnsResolverEngine {
     }
 
     public getAllProviders(): Record<string, DnsProviderConfig> {
-        return { ...DNS_PROVIDERS, ...this.customEndpoints };
+        const customMarked: Record<string, DnsProviderConfig> = {};
+        for (const [name, config] of Object.entries(this.customEndpoints)) {
+            customMarked[name] = { ...config, custom: true };
+        }
+        return { ...DNS_PROVIDERS, ...customMarked };
     }
 
     public getSelectedProviderName(): string {
@@ -329,23 +546,70 @@ class DnsResolverEngine {
     }
 
     public async setSelectedProvider(name: string): Promise<boolean> {
+        if (typeof name !== "string") return false;
         const providers = this.getAllProviders();
         if (!providers[name]) return false;
 
         this.selectedProviderName = name;
+        if (this.secondaryProviderName === name) {
+            this.secondaryProviderName = null;
+        }
         this.saveSettings();
         this.addLog("info", `DNS Provider switched to: ${name}`);
         return this.dnsEnabled ? await this.applyToElectronSession() : false;
     }
 
-    public async addCustomEndpoint(name: string, doh: string, fallback: string): Promise<boolean> {
-        if (!name || !doh) return false;
+    public async addCustomEndpoint(name: string, doh: string, dot?: string): Promise<CustomEndpointResult> {
+        const checked = validateCustomEndpoint(name, doh, dot);
+        if (!checked.ok) {
+            return { ok: false, error: checked.error };
+        }
 
-        this.customEndpoints[name] = { doh, fallback: fallback || "1.1.1.1" };
-        this.selectedProviderName = name;
+        this.customEndpoints[checked.name] = {
+            doh: checked.doh,
+            fallback: "",
+            dot: checked.dot,
+            custom: true
+        };
+        this.selectedProviderName = checked.name;
+        if (this.secondaryProviderName === checked.name) {
+            this.secondaryProviderName = null;
+        }
         this.saveSettings();
-        this.addLog("success", `Custom DNS endpoint added & selected: ${name} (${doh})`);
-        return this.dnsEnabled ? await this.applyToElectronSession() : false;
+        this.addLog("success", `Custom encrypted DNS endpoint added and selected: ${checked.name} (${checked.doh})`);
+        const applied = this.dnsEnabled ? await this.applyToElectronSession() : false;
+        return {
+            ok: true,
+            applied,
+            error: this.dnsEnabled && !applied ? (this.lastApplyError ?? undefined) : undefined
+        };
+    }
+
+    public async removeCustomEndpoint(name: string): Promise<boolean> {
+        if (typeof name !== "string" || !Object.hasOwn(this.customEndpoints, name)) {
+            return false;
+        }
+
+        delete this.customEndpoints[name];
+        delete this.latencies[name];
+
+        let shouldReapply = false;
+        if (this.selectedProviderName === name) {
+            this.selectedProviderName = "Cloudflare 1.1.1.1";
+            shouldReapply = true;
+        }
+        if (this.secondaryProviderName === name) {
+            this.secondaryProviderName = null;
+            shouldReapply = true;
+        }
+
+        this.saveSettings();
+        this.addLog("info", `Custom DNS endpoint removed: ${name}`);
+
+        if (shouldReapply && this.dnsEnabled) {
+            await this.applyToElectronSession();
+        }
+        return true;
     }
 
     public getLatencies(): Record<string, number> {
@@ -373,7 +637,7 @@ class DnsResolverEngine {
     private async pingEndpoint(dohUrl: string): Promise<number> {
         const start = Date.now();
         try {
-            await this.queryDoH(dohUrl, VERIFY_HOSTNAME, 1500);
+            await this.queryDoH(dohUrl, VERIFY_HOSTNAME, this.timeoutMs);
             return Date.now() - start;
         } catch {
             return -1;
@@ -392,25 +656,25 @@ class DnsResolverEngine {
 
         this.cacheMisses++;
 
-        const providers = this.getAllProviders();
-        const primary = providers[this.selectedProviderName] || DNS_PROVIDERS["Cloudflare 1.1.1.1"];
+        const { primary, secondary } = this.getConfiguredEndpoints();
 
         let resolvedIp: string | null = null;
         try {
-            resolvedIp = await this.queryDoH(primary.doh, hostname, 1500);
+            resolvedIp = await this.queryDoH(primary.doh, hostname, this.timeoutMs);
         } catch {
-            this.addLog("warn", `Primary DNS timeout/error for ${hostname}. Triggering secondary failover...`);
+            this.addLog("warn", secondary
+                ? `Primary DNS timeout/error for ${hostname}. Triggering backup encrypted failover (${this.secondaryProviderName})...`
+                : `Primary DNS timeout/error for ${hostname}.`);
         }
 
-        if (!resolvedIp) {
-            const secondary = DNS_PROVIDERS["Cloudflare 1.1.1.1"];
-            if (primary.doh !== secondary.doh) {
-                try {
-                    resolvedIp = await this.queryDoH(secondary.doh, hostname, 1500);
-                    this.addLog("info", `Secondary DNS failover succeeded for ${hostname}: ${resolvedIp}`);
-                } catch {
-                    this.addLog("warn", `Secondary DNS query failed for ${hostname}.`);
+        if (!resolvedIp && secondary && primary.doh !== secondary.doh) {
+            try {
+                resolvedIp = await this.queryDoH(secondary.doh, hostname, this.timeoutMs);
+                if (resolvedIp) {
+                    this.addLog("info", `Backup encrypted DNS failover succeeded for ${hostname}: ${resolvedIp}`);
                 }
+            } catch {
+                this.addLog("warn", `Backup encrypted DNS query failed for ${hostname}.`);
             }
         }
 
@@ -516,9 +780,10 @@ class DnsResolverEngine {
     }
 
     public setTtlMinutes(minutes: number) {
-        if (minutes >= 1 && minutes <= 60) {
-            this.ttlMinutes = minutes;
-            this.addLog("info", `DNS Cache TTL set to ${minutes} minutes`);
+        if (minutes >= MIN_TTL_MINUTES && minutes <= MAX_TTL_MINUTES) {
+            this.ttlMinutes = Math.round(minutes);
+            this.saveSettings();
+            this.addLog("info", `DNS diagnostic cache TTL set to ${this.ttlMinutes} minutes.`);
         }
     }
 
@@ -564,7 +829,8 @@ class DnsResolverEngine {
 
         this.addLog("info", `Starting Diagnostic Test [Mode: ${mode.toUpperCase()}]...`);
 
-        const provider = this.getAllProviders()[this.selectedProviderName] || DNS_PROVIDERS["Cloudflare 1.1.1.1"];
+        const { primary: provider, secondary } = this.getConfiguredEndpoints();
+        const { timeoutMs } = this;
 
         try {
             if (mode === "doh" || mode === "auto") {
@@ -576,7 +842,7 @@ class DnsResolverEngine {
                 if (latency >= 0) {
                     this.addLog("success", `DoH endpoint reachable in ${latency}ms`);
                     this.addLog("info", "Resolving test target \"discord.com\" over DoH...");
-                    const dohIp = await this.queryDoH(provider.doh, "discord.com", 1500).catch(() => null);
+                    const dohIp = await this.queryDoH(provider.doh, "discord.com", timeoutMs).catch(() => null);
                     if (signal.aborted) return;
                     if (dohIp) {
                         this.addLog("success", `DoH resolution complete. "discord.com" -> ${dohIp}`);
@@ -584,7 +850,18 @@ class DnsResolverEngine {
                         this.addLog("warn", "DoH endpoint reachable but returned no A record for the test target.");
                     }
                 } else {
-                    this.addLog("error", "DoH endpoint failed to respond within 1500ms.");
+                    this.addLog("error", `DoH endpoint failed to respond within ${timeoutMs}ms.`);
+                }
+
+                if (mode === "auto" && secondary && secondary.doh !== provider.doh && !signal.aborted) {
+                    this.addLog("info", `Testing backup DoH endpoint (${this.secondaryProviderName}): ${secondary.doh}`);
+                    const backupLatency = await this.pingEndpoint(secondary.doh);
+                    if (signal.aborted) return;
+                    if (backupLatency >= 0) {
+                        this.addLog("success", `Backup DoH endpoint reachable in ${backupLatency}ms.`);
+                    } else {
+                        this.addLog("warn", `Backup DoH endpoint failed to respond within ${timeoutMs}ms.`);
+                    }
                 }
             }
 
@@ -594,20 +871,27 @@ class DnsResolverEngine {
                 if (!provider.dot) {
                     this.addLog("warn", `Provider "${this.selectedProviderName}" has no DoT (port 853) endpoint configured; skipping DoT test.`);
                 } else {
-                    this.addLog("info", `Testing DoT endpoint: ${provider.dot}:853 (via ${provider.fallback})`);
-                    try {
-                        const start = Date.now();
-                        const dotIp = await this.queryDoT(provider.dot, provider.fallback, "discord.com", 2000);
-                        if (signal.aborted) return;
-                        const rtt = Date.now() - start;
-                        if (dotIp) {
-                            this.addLog("success", `DoT endpoint reachable in ${rtt}ms. "discord.com" -> ${dotIp}`);
-                        } else {
-                            this.addLog("warn", `DoT handshake succeeded in ${rtt}ms but returned no A record for the test target.`);
-                        }
-                    } catch (dotErr: any) {
-                        if (!signal.aborted) {
-                            this.addLog("error", `DoT test failed: ${dotErr?.message || dotErr}`);
+                    const targetHost = provider.fallback || await this.queryDoH(provider.doh, provider.dot, timeoutMs).catch(() => null);
+                    if (signal.aborted) return;
+                    if (!targetHost) {
+                        this.addLog("error", `Could not resolve DoT host "${provider.dot}" over encrypted DNS.`);
+                    } else {
+                        this.addLog("info", `Testing DoT endpoint: ${provider.dot}:853 (via ${targetHost})`);
+                        try {
+                            const start = Date.now();
+                            const dotIp = await this.queryDoT(provider.dot, targetHost, "discord.com", timeoutMs);
+                            if (signal.aborted) return;
+                            const rtt = Date.now() - start;
+                            if (dotIp) {
+                                this.addLog("success", `DoT endpoint reachable in ${rtt}ms. "discord.com" -> ${dotIp}`);
+                            } else {
+                                this.addLog("warn", `DoT handshake succeeded in ${rtt}ms but returned no A record for the test target.`);
+                            }
+                        } catch (dotErr: unknown) {
+                            if (!signal.aborted) {
+                                const msg = dotErr instanceof Error ? dotErr.message : String(dotErr);
+                                this.addLog("error", `DoT test failed: ${msg}`);
+                            }
                         }
                     }
                 }
@@ -624,9 +908,10 @@ class DnsResolverEngine {
             }
             this.addLog("info", `DNS cache status: ${this.cache.size}/${this.cacheMaxCapacity} entries stored`);
             this.addLog("success", `Diagnostic run [${mode.toUpperCase()}] completed.`);
-        } catch (err: any) {
+        } catch (err: unknown) {
             if (!signal.aborted) {
-                this.addLog("error", `Diagnostic failed: ${err?.message || err}`);
+                const msg = err instanceof Error ? err.message : String(err);
+                this.addLog("error", `Diagnostic failed: ${msg}`);
             }
         } finally {
             this.isDiagnosticRunning = false;

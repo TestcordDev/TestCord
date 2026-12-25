@@ -415,7 +415,7 @@ class TrafficGuardEngine {
             id: "secure_connect",
             title: "Secure Connect Resolver",
             status: "Active",
-            endpoints: ["cloudflare-dns.com", "dns.mullvad.net", "dns.quad9.net"],
+            endpoints: ["cloudflare-dns.com", "dns.quad9.net", "doh.dns.sb"],
             description: "Encrypted DoH/DoT resolution endpoints",
             count: 0,
             blockedCount: 0
