@@ -28,7 +28,6 @@ export interface PluginWarningInfo {
 export const EXPERIMENTAL_PLUGINS: string[] = [
     "BadgeSpoofer",
     "AntilogPremium",
-    "ChromeTabs",
     "FastDiscord",
     "TestcordOptimizer",
     "NoButtons",
