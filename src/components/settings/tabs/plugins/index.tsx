@@ -31,7 +31,6 @@ import { SettingsTab } from "@components/settings";
 import { ChangeList } from "@utils/ChangeList";
 import { Devs, EquicordDevs, TestcordDevs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
-import { isTruthy } from "@utils/guards";
 import { Logger } from "@utils/Logger";
 import { Margins } from "@utils/margins";
 import { classes } from "@utils/misc";
@@ -42,7 +41,7 @@ import { promptToRestart } from "@utils/promptToRestart";
 import { useAwaiter, useCleanupEffect, useIntersection } from "@utils/react";
 import { isTestcordModified } from "@utils/testcordIcons";
 import { Plugin, PluginTag, PluginTags } from "@utils/types";
-import { Alerts, Menu, Parser, React, SearchableSelect, Select, showToast, TextInput, Toasts, Tooltip, useCallback, useEffect, useMemo, useRef, useState } from "@webpack/common";
+import { Alerts, Parser, React, showToast, TextInput, Toasts, Tooltip, useCallback, useEffect, useMemo, useRef, useState } from "@webpack/common";
 
 import Plugins, { ExcludedPlugins, PluginMeta } from "~plugins";
 
@@ -128,24 +127,174 @@ function ReloadRequiredCard({ required }: { required: boolean; }) {
     );
 }
 
-const SearchStatus = {
-    ALL: 0,
-    FAVORITES: 1,
-    ENABLED: 2,
-    DISABLED: 3,
-    EQUICORD: 4,
-    TESTCORD: 5,
-    VENCORD: 6,
-    NEW: 7,
-    USER_PLUGINS: 8,
-    API_PLUGINS: 9,
-    BETTERDISCORD: 10,
-    EXPERIMENTAL: 11,
-    LEGACY: 12,
-    TESTCORD_MODIFIED: 13,
+const PluginStateFilter = {
+    ALL: "all",
+    ENABLED: "enabled",
+    DISABLED: "disabled",
 } as const;
+type PluginStateFilter = typeof PluginStateFilter[keyof typeof PluginStateFilter];
 
-type SearchStatus = typeof SearchStatus[keyof typeof SearchStatus];
+const PluginSourceFilter = {
+    TESTCORD: "testcord",
+    EQUICORD: "equicord",
+    VENCORD: "vencord",
+    BETTERDISCORD: "betterdiscord",
+    USER_PLUGINS: "user",
+} as const;
+type PluginSourceFilter = typeof PluginSourceFilter[keyof typeof PluginSourceFilter];
+
+const PluginFlagFilter = {
+    FAVORITES: "favorites",
+    NEW: "new",
+    TESTCORD_MODIFIED: "testcordModified",
+    EXPERIMENTAL: "experimental",
+    LEGACY: "legacy",
+    API_PLUGINS: "api",
+} as const;
+type PluginFlagFilter = typeof PluginFlagFilter[keyof typeof PluginFlagFilter];
+
+type FilterPanelTab = "general" | "tags" | "authors";
+
+interface PluginFilterState {
+    value: string;
+    state: PluginStateFilter;
+    sources: PluginSourceFilter[];
+    flags: PluginFlagFilter[];
+    tags: PluginTag[];
+    authors: string[];
+}
+
+interface AuthorOption {
+    name: string;
+    category: string;
+    github: string;
+}
+
+const INITIAL_FILTER_STATE: PluginFilterState = {
+    value: "",
+    state: PluginStateFilter.ALL,
+    sources: [],
+    flags: [],
+    tags: [],
+    authors: [],
+};
+
+const STATE_FILTER_OPTIONS: ReadonlyArray<{ value: PluginStateFilter; label: string; }> = [
+    { value: PluginStateFilter.ALL, label: "All" },
+    { value: PluginStateFilter.ENABLED, label: "Enabled" },
+    { value: PluginStateFilter.DISABLED, label: "Disabled" },
+];
+
+const SOURCE_FILTER_OPTIONS: ReadonlyArray<{ value: PluginSourceFilter; label: string; userOnly?: boolean; }> = [
+    { value: PluginSourceFilter.TESTCORD, label: "Testcord" },
+    { value: PluginSourceFilter.EQUICORD, label: "Equicord" },
+    { value: PluginSourceFilter.VENCORD, label: "Vencord" },
+    { value: PluginSourceFilter.BETTERDISCORD, label: "BetterDiscord" },
+    { value: PluginSourceFilter.USER_PLUGINS, label: "UserPlugins", userOnly: true },
+];
+
+const FLAG_FILTER_OPTIONS: ReadonlyArray<{ value: PluginFlagFilter; label: string; }> = [
+    { value: PluginFlagFilter.FAVORITES, label: "Favorites" },
+    { value: PluginFlagFilter.NEW, label: "New" },
+    { value: PluginFlagFilter.TESTCORD_MODIFIED, label: "Testcord Modified" },
+    { value: PluginFlagFilter.EXPERIMENTAL, label: "Experimental" },
+    { value: PluginFlagFilter.LEGACY, label: "Legacy" },
+    { value: PluginFlagFilter.API_PLUGINS, label: "API Plugins" },
+];
+
+const SOURCE_LABELS: Record<PluginSourceFilter, string> = {
+    testcord: "Testcord",
+    equicord: "Equicord",
+    vencord: "Vencord",
+    betterdiscord: "BetterDiscord",
+    user: "UserPlugins",
+};
+
+const FLAG_LABELS: Record<PluginFlagFilter, string> = {
+    favorites: "Favorites",
+    new: "New",
+    testcordModified: "Testcord Modified",
+    experimental: "Experimental",
+    legacy: "Legacy",
+    api: "API Plugins",
+};
+
+const DUPLICATE_FLAG_TAGS = new Set<PluginTag>([
+    "betterdiscord",
+    "bd",
+    "experimental",
+    "legacy",
+    "Testcord Modified",
+]);
+
+const TOPICAL_PLUGIN_TAGS: PluginTag[] = PluginTags.filter(tag => !DUPLICATE_FLAG_TAGS.has(tag));
+
+function toggleItem<T>(list: T[], item: T): T[] {
+    return list.includes(item) ? list.filter(x => x !== item) : [...list, item];
+}
+
+function getAuthorGithubUrl(authorName: string, githubHandle?: string): string {
+    const raw = githubHandle || authorName;
+    return raw.startsWith("http") ? raw : `https://github.com/${raw}`;
+}
+
+function matchesSource(plugin: Plugin, source: PluginSourceFilter): boolean {
+    const meta = PluginMeta[plugin.name];
+    const folder = meta?.folderName ?? "";
+    switch (source) {
+        case PluginSourceFilter.TESTCORD:
+            return folder.startsWith("src/testcordplugins/");
+        case PluginSourceFilter.EQUICORD:
+            return folder.startsWith("src/equicordplugins/");
+        case PluginSourceFilter.VENCORD:
+            return folder.startsWith("src/plugins/");
+        case PluginSourceFilter.BETTERDISCORD:
+            return folder.startsWith("src/Betterdiscordplugins/") || Boolean(plugin.tags?.includes("betterdiscord"));
+        case PluginSourceFilter.USER_PLUGINS:
+            return Boolean(meta?.userPlugin);
+    }
+}
+
+function getPluginFlagValues(
+    plugin: Plugin,
+    isFavorite: boolean,
+    newPluginsSet: Set<string> | null
+): Record<PluginFlagFilter, boolean> {
+    return {
+        favorites: isFavorite,
+        new: Boolean(newPluginsSet?.has(plugin.name)),
+        testcordModified: isTestcordModified(plugin, PluginMeta[plugin.name]?.folderName),
+        experimental: Boolean(isExperimentalPlugin(plugin.name) || plugin.experimental || plugin.tags?.includes("experimental")),
+        legacy: Boolean(isLegacyPlugin(plugin.name) || plugin.legacy || plugin.tags?.includes("legacy")),
+        api: plugin.name.endsWith("API"),
+    };
+}
+
+function StarIcon({ filled }: { filled?: boolean; }) {
+    return (
+        <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill={filled ? "currentColor" : "none"}
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+        >
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+        </svg>
+    );
+}
+
+function GitHubIcon({ size = 14 }: { size?: number; }) {
+    return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z" />
+        </svg>
+    );
+}
 
 export const ExcludedReasons: Record<PluginTarget, string> = {
     desktop: "Discord Desktop app or Vesktop/Equibop",
@@ -239,17 +388,18 @@ function PluginSettings() {
 
     const hasUserPlugins = useMemo(() => !IS_STANDALONE && Object.values(PluginMeta).some(m => m.userPlugin), []);
 
-    const [searchValue, setSearchValue] = useState<{ value: string; tags: PluginTag[]; status: number; author: string; }>({ value: "", tags: [] as PluginTag[], status: SearchStatus.ALL, author: "" });
-    const [tagsOpen, setTagsOpen] = useState(false);
+    const [searchValue, setSearchValue] = useState<PluginFilterState>(INITIAL_FILTER_STATE);
+    const [filtersOpen, setFiltersOpen] = useState(false);
+    const [filterTab, setFilterTab] = useState<FilterPanelTab>("general");
+    const [tagQuery, setTagQuery] = useState("");
+    const [authorQuery, setAuthorQuery] = useState("");
     const [, forceBulkUpdate] = React.useReducer(x => x + 1, 0);
 
     useEffect(() => {
         return registerJumpListener(pluginName => {
             setSearchValue({
+                ...INITIAL_FILTER_STATE,
                 value: pluginName,
-                tags: [],
-                status: SearchStatus.ALL,
-                author: "",
             });
 
             setTimeout(() => {
@@ -286,84 +436,59 @@ function PluginSettings() {
         const map: Record<string, string> = {};
         const allDevs = { ...TestcordDevs, ...EquicordDevs, ...Devs };
         for (const dev of Object.values(allDevs)) {
-            if ((dev as any).github) map[(dev as any).name] = (dev as any).github;
+            const devInfo = dev as { name: string; github?: string; };
+            if (devInfo.github) map[devInfo.name] = devInfo.github;
         }
         return map;
     }, []);
-    const authorOptions = useMemo(() => {
-        const authors = new Map<string, { category: string; github: any; }>();
+
+    const { authorOptions, authorMap } = useMemo(() => {
+        const authors = new Map<string, { category: string; github?: string; }>();
         for (const plugin of sortedPlugins) {
             const meta = PluginMeta[plugin.name];
             const folder = meta ? meta.folderName : "";
-            const category = folder.startsWith("src/testcordplugins/") ? "Testcord" : folder.startsWith("src/equicordplugins/") ? "Equicord" : folder.startsWith("src/plugins/") ? "Vencord" : "Other";
+            const category = folder.startsWith("src/testcordplugins/")
+                ? "Testcord"
+                : folder.startsWith("src/equicordplugins/")
+                    ? "Equicord"
+                    : folder.startsWith("src/plugins/")
+                        ? "Vencord"
+                        : "Other";
             for (const author of (plugin.authors || [])) {
-                if (!author || !author.name) continue;
-                if (!authors.has(author.name)) authors.set(author.name, { category, github: (author as any).github });
+                if (!author?.name) continue;
+                if (!authors.has(author.name)) {
+                    const authorInfo = author as { name: string; github?: string; };
+                    authors.set(author.name, { category, github: authorInfo.github });
+                }
             }
         }
         const grouped: Record<string, string[]> = { Testcord: [], Equicord: [], Vencord: [], Other: [] };
         for (const [name, info] of authors.entries()) grouped[info.category].push(name);
-        const result: Array<{ label: string; value: string; github: string; }> = [];
-        for (const [cat, names] of Object.entries(grouped)) {
-            for (const name of names.sort()) { const info = authors.get(name)!; result.push({ label: name + " (" + cat + ")", value: name, github: info.github || githubMap[name] }); }
+        const list: AuthorOption[] = [];
+        const byName = new Map<string, AuthorOption>();
+        for (const [category, names] of Object.entries(grouped)) {
+            for (const name of names.sort((a, b) => a.localeCompare(b))) {
+                const info = authors.get(name);
+                if (!info) continue;
+                const option: AuthorOption = {
+                    name,
+                    category,
+                    github: info.github || githubMap[name] || "",
+                };
+                list.push(option);
+                byName.set(name, option);
+            }
         }
-        return result;
-    }, [sortedPlugins]);
+        return { authorOptions: list, authorMap: byName };
+    }, [sortedPlugins, githubMap]);
 
-    const pluginFilter = useCallback((plugin: typeof Plugins[keyof typeof Plugins], newPluginsSet: Set<string> | null) => {
-        const { status, tags } = searchValue;
+    const matchesBaseFilters = useCallback((plugin: Plugin) => {
+        if (searchValue.state === PluginStateFilter.ENABLED && !isPluginEnabled(plugin.name)) return false;
+        if (searchValue.state === PluginStateFilter.DISABLED && isPluginEnabled(plugin.name)) return false;
 
-        switch (status) {
-            case SearchStatus.FAVORITES:
-                if (!settings.plugins[plugin.name]?.isFavorite) return false;
-                break;
-            case SearchStatus.DISABLED:
-                if (isPluginEnabled(plugin.name)) return false;
-                break;
-            case SearchStatus.ENABLED:
-                if (!isPluginEnabled(plugin.name)) return false;
-                break;
-            case SearchStatus.EQUICORD:
-                if (!PluginMeta[plugin.name].folderName.startsWith("src/equicordplugins/")) return false;
-                break;
-            case SearchStatus.TESTCORD:
-                if (!PluginMeta[plugin.name].folderName.startsWith("src/testcordplugins/")) return false;
-                break;
-            case SearchStatus.VENCORD:
-                if (!PluginMeta[plugin.name].folderName.startsWith("src/plugins/")) return false;
-                break;
-            case SearchStatus.NEW:
-                if (!newPluginsSet?.has(plugin.name)) return false;
-                break;
-            case SearchStatus.USER_PLUGINS:
-                if (!PluginMeta[plugin.name]?.userPlugin) return false;
-                break;
-            case SearchStatus.API_PLUGINS:
-                if (!plugin.name.endsWith("API")) return false;
-                break;
-            case SearchStatus.BETTERDISCORD:
-                // Check if plugin is a BD plugin by looking at folderName or tags
-                const pluginMetaInfo = PluginMeta[plugin.name];
-                if (!pluginMetaInfo) return false;
-                return pluginMetaInfo.folderName?.startsWith("src/Betterdiscordplugins/") ||
-                    plugin.tags?.includes("betterdiscord");
-            case SearchStatus.EXPERIMENTAL:
-                if (!isExperimentalPlugin(plugin.name) && !plugin.experimental && !plugin.tags?.includes("experimental")) return false;
-                break;
-            case SearchStatus.LEGACY:
-                if (!isLegacyPlugin(plugin.name) && !plugin.legacy && !plugin.tags?.includes("legacy")) return false;
-                break;
-            case SearchStatus.TESTCORD_MODIFIED:
-                if (!isTestcordModified(plugin, PluginMeta[plugin.name]?.folderName)) return false;
-                break;
-        }
+        if (searchValue.tags.length && searchValue.tags.some(t => !plugin.tags?.includes(t))) return false;
 
-        if (tags.length && tags.some(t => {
-            if (t === "Testcord Modified") return !isTestcordModified(plugin, PluginMeta[plugin.name]?.folderName);
-            return !plugin.tags?.includes(t);
-        })) return false;
-
-        if (searchValue.author && !plugin.authors?.some(a => a?.name === searchValue.author)) return false;
+        if (searchValue.authors.length && !plugin.authors?.some(a => a?.name && searchValue.authors.includes(a.name))) return false;
 
         if (searchPrefixMatch) {
             if (searchPrefixMatch.modifiedOnly && !isTestcordModified(plugin, PluginMeta[plugin.name]?.folderName)) return false;
@@ -372,7 +497,6 @@ function PluginSettings() {
         }
 
         const pluginSearchValue = searchPrefixMatch ? searchPrefixMatch.query : search;
-
         if (!pluginSearchValue.length) return true;
 
         const normSearch = pluginSearchValue.replace(/\s+/g, "");
@@ -381,11 +505,11 @@ function PluginSettings() {
         return (
             plugin.name.toLowerCase().includes(pluginSearchValue) ||
             normName.includes(normSearch) ||
-            plugin.name.match(/[A-Z]/g)?.join("").toLowerCase().includes(pluginSearchValue) || // acronyms like BF for BetterFolders
+            Boolean(plugin.name.match(/[A-Z]/g)?.join("").toLowerCase().includes(pluginSearchValue)) || // acronyms like BF for BetterFolders
             plugin.description.toLowerCase().includes(pluginSearchValue) ||
-            plugin.searchTerms?.some(t => t.toLowerCase().includes(pluginSearchValue))
+            Boolean(plugin.searchTerms?.some(t => t.toLowerCase().includes(pluginSearchValue)))
         );
-    }, [searchValue, search, searchPrefixMatch]);
+    }, [searchValue.state, searchValue.tags, searchValue.authors, search, searchPrefixMatch]);
 
     const [newPluginsSet] = useAwaiter(() => DataStore.get("Vencord_existingPlugins").then((cachedPlugins: Record<string, number> | undefined) => {
         const { existingTimestamps, newPlugins, changed } = resolveNewPlugins(
@@ -401,19 +525,54 @@ function PluginSettings() {
     const handleRestartNeeded = useCallback((name: string, key: string) => changes.handleChange(`${name}:${key}`), [changes]);
 
     const handleTagClick = useCallback((tag: PluginTag) => {
-        setSearchValue(prev => ({
-            ...prev,
-            tags: prev.tags.includes(tag) ? prev.tags.filter(t => t !== tag) : [...prev.tags, tag]
-        }));
+        setSearchValue(prev => {
+            if (tag === "Testcord Modified") {
+                return { ...prev, flags: toggleItem(prev.flags, PluginFlagFilter.TESTCORD_MODIFIED) };
+            }
+            if (tag === "experimental") {
+                return { ...prev, flags: toggleItem(prev.flags, PluginFlagFilter.EXPERIMENTAL) };
+            }
+            if (tag === "legacy") {
+                return { ...prev, flags: toggleItem(prev.flags, PluginFlagFilter.LEGACY) };
+            }
+            if (tag === "betterdiscord" || tag === "bd") {
+                return { ...prev, sources: toggleItem(prev.sources, PluginSourceFilter.BETTERDISCORD) };
+            }
+            return { ...prev, tags: toggleItem(prev.tags, tag) };
+        });
     }, []);
+
+    const effectiveSelectedTags = useMemo(() => {
+        const list: PluginTag[] = [...searchValue.tags];
+        if (searchValue.flags.includes(PluginFlagFilter.TESTCORD_MODIFIED)) list.push("Testcord Modified");
+        if (searchValue.flags.includes(PluginFlagFilter.EXPERIMENTAL)) list.push("experimental");
+        if (searchValue.flags.includes(PluginFlagFilter.LEGACY)) list.push("legacy");
+        if (searchValue.sources.includes(PluginSourceFilter.BETTERDISCORD)) list.push("betterdiscord", "bd");
+        return list;
+    }, [searchValue.tags, searchValue.flags, searchValue.sources]);
 
     // Filtering is cheap; building JSX is not. This used to allocate a <PluginCard>
     // element for every matching plugin (~700) on each keystroke, of which the
     // visiblePlugins slice below then discarded all but `visibleCount`. Split the two:
     // filter and classify first, build elements only for what actually renders.
-    const { filteredPlugins, requiredPluginDefs } = useMemo(() => {
+    const { filteredPlugins, requiredPluginDefs, sourceCounts, flagCounts } = useMemo(() => {
         const filtered: Plugin[] = [];
         const required: Plugin[] = [];
+        const nextSourceCounts: Record<PluginSourceFilter, number> = {
+            testcord: 0,
+            equicord: 0,
+            vencord: 0,
+            betterdiscord: 0,
+            user: 0,
+        };
+        const nextFlagCounts: Record<PluginFlagFilter, number> = {
+            favorites: 0,
+            new: 0,
+            testcordModified: 0,
+            experimental: 0,
+            legacy: 0,
+            api: 0,
+        };
 
         // Favorites first, each group still in name order. This used to be a second full
         // sort chained onto `sortedPlugins`, whose `[]` deps meant it never re-ran when a
@@ -424,18 +583,67 @@ function PluginSettings() {
             ...sortedPlugins.filter(p => !settings.plugins[p.name]?.isFavorite)
         ];
 
-        const showApi = searchValue.status === SearchStatus.API_PLUGINS;
+        const { sources, flags } = searchValue;
+        const showApi = flags.includes(PluginFlagFilter.API_PLUGINS);
+
         for (const p of ordered) {
-            if (p.hidden || (!p.settings?.def && p.name.endsWith("API") && !showApi))
-                continue;
+            if (p.hidden) continue;
 
-            if (!pluginFilter(p, newPluginsSet)) continue;
+            const isApi = p.name.endsWith("API");
+            const hiddenWithoutApiFlag = !p.settings?.def && isApi;
 
-            const isRequired = p.required || (!showApi && p.name.endsWith("API"));
+            if (!matchesBaseFilters(p)) continue;
+
+            const flagValues = getPluginFlagValues(p, Boolean(settings.plugins[p.name]?.isFavorite), newPluginsSet);
+
+            let failedFlags = 0;
+            let singleFailedFlag: PluginFlagFilter | null = null;
+            for (const f of flags) {
+                if (!flagValues[f]) {
+                    failedFlags++;
+                    singleFailedFlag = f;
+                    if (failedFlags > 1) break;
+                }
+            }
+
+            const sourcesMatch = !sources.length || sources.some(s => matchesSource(p, s));
+            const isRequired = p.required || (!showApi && isApi);
+
+            if (sourcesMatch && isApi && (failedFlags === 0 || (failedFlags === 1 && singleFailedFlag === PluginFlagFilter.API_PLUGINS))) {
+                nextFlagCounts.api++;
+            }
+
+            if (hiddenWithoutApiFlag && !showApi) continue;
+
+            if (!isRequired) {
+                if (failedFlags === 0) {
+                    for (const opt of SOURCE_FILTER_OPTIONS) {
+                        if (opt.userOnly && !hasUserPlugins) continue;
+                        if (matchesSource(p, opt.value)) nextSourceCounts[opt.value]++;
+                    }
+                }
+                if (sourcesMatch) {
+                    for (const opt of FLAG_FILTER_OPTIONS) {
+                        if (opt.value === PluginFlagFilter.API_PLUGINS) continue;
+                        if (flagValues[opt.value] && (failedFlags === 0 || (failedFlags === 1 && singleFailedFlag === opt.value))) {
+                            nextFlagCounts[opt.value]++;
+                        }
+                    }
+                }
+            }
+
+            if (failedFlags > 0 || !sourcesMatch) continue;
+
             (isRequired ? required : filtered).push(p);
         }
-        return { filteredPlugins: filtered, requiredPluginDefs: required };
-    }, [sortedPlugins, searchValue, newPluginsSet, settings.plugins, pluginFilter]);
+
+        return {
+            filteredPlugins: filtered,
+            requiredPluginDefs: required,
+            sourceCounts: nextSourceCounts,
+            flagCounts: nextFlagCounts,
+        };
+    }, [sortedPlugins, searchValue, newPluginsSet, settings.plugins, matchesBaseFilters, hasUserPlugins]);
 
     const requiredPlugins = useMemo(() => requiredPluginDefs.map(p => {
         const enabledDeps = depMap[p.name]?.filter(isPluginEnabled);
@@ -454,12 +662,12 @@ function PluginSettings() {
                         plugin={p}
                         isNew={newPluginsSet?.has(p.name)}
                         onTagClick={handleTagClick}
-                        selectedTags={searchValue.tags}
+                        selectedTags={effectiveSelectedTags}
                     />
                 )}
             </Tooltip>
         );
-    }), [requiredPluginDefs, depMap, settings.plugins, newPluginsSet, handleRestartNeeded, handleTagClick, searchValue.tags]);
+    }), [requiredPluginDefs, depMap, settings.plugins, newPluginsSet, handleRestartNeeded, handleTagClick, effectiveSelectedTags]);
 
     function resetCheckAndDo() {
         let disabledCount = 0;
@@ -558,7 +766,7 @@ function PluginSettings() {
                             plugin={p}
                             isNew={newPluginsSet?.has(p.name)}
                             onTagClick={handleTagClick}
-                            selectedTags={searchValue.tags}
+                            selectedTags={effectiveSelectedTags}
                         />
                     )}
                 </Tooltip>
@@ -572,13 +780,42 @@ function PluginSettings() {
                 plugin={p}
                 isNew={newPluginsSet?.has(p.name)}
                 onTagClick={handleTagClick}
-                selectedTags={searchValue.tags}
+                selectedTags={effectiveSelectedTags}
                 key={p.name}
             />
         );
-    }), [filteredPlugins, visibleCount, depMap, settings.plugins, newPluginsSet, handleRestartNeeded, handleTagClick, searchValue.tags]);
-    const rawAuthorGithub = searchValue.author ? (authorOptions.find(a => a.value === searchValue.author)?.github || searchValue.author) : "";
-    const authorGithub = rawAuthorGithub ? (rawAuthorGithub.startsWith("http") ? rawAuthorGithub : "https://github.com/" + rawAuthorGithub) : "";
+    }), [filteredPlugins, visibleCount, depMap, settings.plugins, newPluginsSet, handleRestartNeeded, handleTagClick, effectiveSelectedTags]);
+
+    const visibleTags = useMemo(() => {
+        const q = tagQuery.trim().toLowerCase();
+        if (!q) return TOPICAL_PLUGIN_TAGS;
+        return TOPICAL_PLUGIN_TAGS.filter(tag => tag.toLowerCase().includes(q));
+    }, [tagQuery]);
+
+    const visibleAuthors = useMemo(() => {
+        const q = authorQuery.trim().toLowerCase();
+        const matching = q
+            ? authorOptions.filter(a => a.name.toLowerCase().includes(q) || a.category.toLowerCase().includes(q))
+            : authorOptions;
+
+        if (!searchValue.authors.length) return matching;
+
+        const selected = new Set(searchValue.authors);
+        return [
+            ...matching.filter(a => selected.has(a.name)),
+            ...matching.filter(a => !selected.has(a.name)),
+        ];
+    }, [authorOptions, authorQuery, searchValue.authors]);
+
+    const isFavoritesActive = searchValue.flags.includes(PluginFlagFilter.FAVORITES);
+    const generalFilterCount = searchValue.sources.length + searchValue.flags.length;
+    const panelFilterCount = generalFilterCount + searchValue.tags.length + searchValue.authors.length;
+    const hasActiveFilters = searchValue.state !== PluginStateFilter.ALL || panelFilterCount > 0;
+
+    const clearAllFilters = () => setSearchValue(prev => ({
+        ...INITIAL_FILTER_STATE,
+        value: prev.value,
+    }));
 
     const allEnableablePlugins = useMemo(() => {
         return sortedPlugins.filter(p =>
@@ -651,57 +888,70 @@ function PluginSettings() {
             </Heading>
 
             <ErrorBoundary noop>
-                <TextInput
-                    inputClassName={cl("filter-control")}
-                    placeholder="Search for a plugin..."
-                    value={searchValue.value}
-                    onChange={onSearch}
-                    autoFocus
-                />
-            </ErrorBoundary>
-
-            <ErrorBoundary noop>
-                <div className={classes(Margins.bottom8, Margins.top8, cl("filter-controls"))}>
-                    <Select
-                        options={[
-                            { label: "Show All", value: SearchStatus.ALL, default: true },
-                            { label: "Show Favorites", value: SearchStatus.FAVORITES },
-                            { label: "Show Enabled", value: SearchStatus.ENABLED },
-                            { label: "Show Disabled", value: SearchStatus.DISABLED },
-                            { label: "Show Equicord", value: SearchStatus.EQUICORD },
-                            { label: "Show Testcord", value: SearchStatus.TESTCORD },
-                            { label: "Show Testcord Modified", value: SearchStatus.TESTCORD_MODIFIED },
-                            { label: "Show Vencord", value: SearchStatus.VENCORD },
-                            { label: "Show New", value: SearchStatus.NEW },
-                            hasUserPlugins && { label: "Show UserPlugins", value: SearchStatus.USER_PLUGINS },
-                            { label: "Show API Plugins", value: SearchStatus.API_PLUGINS },
-                            { label: "Show BetterDiscord", value: SearchStatus.BETTERDISCORD },
-                            { label: "Show Experimental", value: SearchStatus.EXPERIMENTAL },
-                            { label: "Show Legacy", value: SearchStatus.LEGACY },
-                        ].filter(isTruthy)}
-                        serialize={String}
-                        select={status => setSearchValue(prev => ({ ...prev, status }))}
-                        isSelected={v => v === searchValue.status}
-                        closeOnSelect={true}
-                        placeholder="Filter by Type"
-                    />
+                <div className={classes(Margins.bottom8, cl("filter-bar"))}>
+                    <div className={cl("search-wrap")}>
+                        <TextInput
+                            inputClassName={cl("filter-control")}
+                            placeholder="Search for a plugin..."
+                            value={searchValue.value}
+                            onChange={onSearch}
+                            autoFocus
+                        />
+                    </div>
+                    <div className={cl("state-group")} role="radiogroup" aria-label="Plugin state filter">
+                        {STATE_FILTER_OPTIONS.map(option => {
+                            const active = searchValue.state === option.value;
+                            return (
+                                <button
+                                    key={option.value}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={active}
+                                    className={classes(cl("state-btn"), active && cl("state-btn-active"))}
+                                    onClick={() => setSearchValue(prev => ({ ...prev, state: option.value }))}
+                                >
+                                    {option.label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <div className={cl("fav-wrap")}>
+                        <Tooltip text={isFavoritesActive ? "Showing favorites only" : "Filter favorites"}>
+                            {tooltipProps => (
+                                <button
+                                    {...tooltipProps}
+                                    type="button"
+                                    aria-pressed={isFavoritesActive}
+                                    aria-label="Filter favorites"
+                                    className={classes(cl("fav-toggle"), isFavoritesActive && cl("fav-toggle-active"))}
+                                    onClick={() => setSearchValue(prev => ({
+                                        ...prev,
+                                        flags: toggleItem(prev.flags, PluginFlagFilter.FAVORITES)
+                                    }))}
+                                >
+                                    <StarIcon filled={isFavoritesActive} />
+                                </button>
+                            )}
+                        </Tooltip>
+                    </div>
                     <button
                         type="button"
                         className={classes(
-                            cl("tag-filter-toggle"),
-                            tagsOpen && cl("tag-filter-toggle-open"),
-                            searchValue.tags.length > 0 && cl("tag-filter-toggle-active")
+                            cl("filter-toggle"),
+                            filtersOpen && cl("filter-toggle-open"),
+                            panelFilterCount > 0 && cl("filter-toggle-active")
                         )}
-                        onClick={() => setTagsOpen(open => !open)}
-                        aria-expanded={tagsOpen}
+                        onClick={() => setFiltersOpen(open => !open)}
+                        aria-expanded={filtersOpen}
                     >
-                        <span>
-                            Tags{searchValue.tags.length > 0 ? ` (${searchValue.tags.length})` : ""}
-                        </span>
+                        <span>Filters</span>
+                        {panelFilterCount > 0 && (
+                            <span className={cl("filter-badge")}>{panelFilterCount}</span>
+                        )}
                         <svg
-                            className={classes(cl("tag-filter-caret-icon"), tagsOpen && cl("tag-filter-caret-open"))}
-                            width="16"
-                            height="16"
+                            className={classes(cl("filter-caret"), filtersOpen && cl("filter-caret-open"))}
+                            width="14"
+                            height="14"
                             viewBox="0 0 16 16"
                             fill="none"
                             stroke="currentColor"
@@ -710,61 +960,321 @@ function PluginSettings() {
                             strokeLinejoin="round"
                             aria-hidden="true"
                         >
-                            <path d="M1.5 5.5L8 12L14.5 5.5" />
+                            <path d="M2 5.5L8 11.5L14 5.5" />
                         </svg>
                     </button>
-                    <SearchableSelect
-                        options={[{ label: "All Authors", value: "" }, ...authorOptions]}
-                        value={searchValue.author}
-                        onChange={v => setSearchValue(prev => ({ ...prev, author: v ?? "" }))}
-                        closeOnSelect={true}
-                        placeholder="Filter by Author"
-                    />
-                    {searchValue.author && (
-                        <a
-                            href={authorGithub}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{ display: "flex", alignItems: "center", gap: "4px", color: "var(--text-link)", fontSize: "14px", textDecoration: "none", whiteSpace: "nowrap" }}
-                        >
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z" /></svg>
-                            {(authorOptions.find(a => a.value === searchValue.author)?.github || searchValue.author).replace(/^https?:\/\/github\.com\//, "")}
-                        </a>
-                    )}
                 </div>
-            </ErrorBoundary>
 
-            {tagsOpen && (
-                <Menu.Menu navId={cl("tag-filter-panel")} className={cl("tag-filter-panel")} onClose={() => {}}>
-                    <Menu.MenuGroup>
-                        {PluginTags.map(tag => {
-                            const checked = searchValue.tags.includes(tag);
+                {filtersOpen && (
+                    <div className={cl("filter-panel")}>
+                        <div className={cl("filter-tabs")} role="tablist" aria-label="Filter categories">
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={filterTab === "general"}
+                                className={classes(cl("filter-tab"), filterTab === "general" && cl("filter-tab-active"))}
+                                onClick={() => setFilterTab("general")}
+                            >
+                                <span>Source &amp; Flags</span>
+                                {generalFilterCount > 0 && (
+                                    <span className={cl("filter-tab-count")}>{generalFilterCount}</span>
+                                )}
+                            </button>
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={filterTab === "tags"}
+                                className={classes(cl("filter-tab"), filterTab === "tags" && cl("filter-tab-active"))}
+                                onClick={() => setFilterTab("tags")}
+                            >
+                                <span>Tags</span>
+                                {searchValue.tags.length > 0 && (
+                                    <span className={cl("filter-tab-count")}>{searchValue.tags.length}</span>
+                                )}
+                            </button>
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={filterTab === "authors"}
+                                className={classes(cl("filter-tab"), filterTab === "authors" && cl("filter-tab-active"))}
+                                onClick={() => setFilterTab("authors")}
+                            >
+                                <span>Authors</span>
+                                {searchValue.authors.length > 0 && (
+                                    <span className={cl("filter-tab-count")}>{searchValue.authors.length}</span>
+                                )}
+                            </button>
+                            <span className={cl("filter-panel-summary")}>
+                                {filteredPlugins.length} matching
+                            </span>
+                        </div>
+
+                        {filterTab === "general" && (
+                            <div className={cl("filter-general")}>
+                                <div className={cl("filter-group")}>
+                                    <div className={cl("filter-group-head")}>
+                                        <span>Source</span>
+                                        <span className={cl("filter-logic-tag")}>Any (OR)</span>
+                                    </div>
+                                    <div className={cl("filter-pills")}>
+                                        {SOURCE_FILTER_OPTIONS.map(option => {
+                                            if (option.userOnly && !hasUserPlugins) return null;
+                                            const active = searchValue.sources.includes(option.value);
+                                            return (
+                                                <button
+                                                    key={option.value}
+                                                    type="button"
+                                                    aria-pressed={active}
+                                                    className={classes(cl("filter-pill"), active && cl("filter-pill-active"))}
+                                                    onClick={() => setSearchValue(prev => ({
+                                                        ...prev,
+                                                        sources: toggleItem(prev.sources, option.value)
+                                                    }))}
+                                                >
+                                                    <span>{option.label}</span>
+                                                    <span className={cl("filter-pill-count")}>{sourceCounts[option.value]}</span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                                <div className={cl("filter-group")}>
+                                    <div className={cl("filter-group-head")}>
+                                        <span>Flags</span>
+                                        <span className={cl("filter-logic-tag")}>All (AND)</span>
+                                    </div>
+                                    <div className={cl("filter-pills")}>
+                                        {FLAG_FILTER_OPTIONS.map(option => {
+                                            const active = searchValue.flags.includes(option.value);
+                                            return (
+                                                <button
+                                                    key={option.value}
+                                                    type="button"
+                                                    aria-pressed={active}
+                                                    className={classes(cl("filter-pill"), active && cl("filter-pill-active"))}
+                                                    onClick={() => setSearchValue(prev => ({
+                                                        ...prev,
+                                                        flags: toggleItem(prev.flags, option.value)
+                                                    }))}
+                                                >
+                                                    <span>{option.label}</span>
+                                                    <span className={cl("filter-pill-count")}>{flagCounts[option.value]}</span>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {filterTab === "tags" && (
+                            <div className={cl("filter-subpane")}>
+                                <div className={cl("filter-subpane-bar")}>
+                                    <div className={cl("filter-subsearch")}>
+                                        <TextInput
+                                            inputClassName={cl("filter-subinput")}
+                                            placeholder={`Filter ${TOPICAL_PLUGIN_TAGS.length} tags...`}
+                                            value={tagQuery}
+                                            onChange={setTagQuery}
+                                        />
+                                    </div>
+                                    {searchValue.tags.length > 0 && (
+                                        <button
+                                            type="button"
+                                            className={cl("filter-clear-link")}
+                                            onClick={() => setSearchValue(prev => ({ ...prev, tags: [] }))}
+                                        >
+                                            Clear tags
+                                        </button>
+                                    )}
+                                </div>
+                                <div className={cl("filter-pills")}>
+                                    {visibleTags.length ? visibleTags.map(tag => {
+                                        const active = searchValue.tags.includes(tag);
+                                        return (
+                                            <button
+                                                key={tag}
+                                                type="button"
+                                                aria-pressed={active}
+                                                className={classes(cl("filter-pill"), cl("filter-pill-tag"), active && cl("filter-pill-active"))}
+                                                onClick={() => setSearchValue(prev => ({
+                                                    ...prev,
+                                                    tags: toggleItem(prev.tags, tag)
+                                                }))}
+                                            >
+                                                {tag}
+                                            </button>
+                                        );
+                                    }) : (
+                                        <span className={cl("filter-empty")}>No matching tags.</span>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+
+                        {filterTab === "authors" && (
+                            <div className={cl("filter-subpane")}>
+                                <div className={cl("filter-subpane-bar")}>
+                                    <div className={cl("filter-subsearch")}>
+                                        <TextInput
+                                            inputClassName={cl("filter-subinput")}
+                                            placeholder={`Search ${authorOptions.length} authors...`}
+                                            value={authorQuery}
+                                            onChange={setAuthorQuery}
+                                        />
+                                    </div>
+                                    {searchValue.authors.length > 0 && (
+                                        <button
+                                            type="button"
+                                            className={cl("filter-clear-link")}
+                                            onClick={() => setSearchValue(prev => ({ ...prev, authors: [] }))}
+                                        >
+                                            Clear authors
+                                        </button>
+                                    )}
+                                </div>
+                                <div className={cl("author-grid")}>
+                                    {visibleAuthors.length ? visibleAuthors.map(author => {
+                                        const active = searchValue.authors.includes(author.name);
+                                        const githubUrl = getAuthorGithubUrl(author.name, author.github);
+                                        return (
+                                            <div
+                                                key={author.name}
+                                                role="button"
+                                                tabIndex={0}
+                                                aria-pressed={active}
+                                                className={classes(cl("author-row"), active && cl("author-row-active"))}
+                                                onClick={() => setSearchValue(prev => ({
+                                                    ...prev,
+                                                    authors: toggleItem(prev.authors, author.name)
+                                                }))}
+                                                onKeyDown={e => {
+                                                    if (e.key === "Enter" || e.key === " ") {
+                                                        e.preventDefault();
+                                                        setSearchValue(prev => ({
+                                                            ...prev,
+                                                            authors: toggleItem(prev.authors, author.name)
+                                                        }));
+                                                    }
+                                                }}
+                                            >
+                                                <span className={cl("author-row-name")}>
+                                                    <span className={cl("author-name-text")}>{author.name}</span>
+                                                    <span className={cl("author-category")}>{author.category}</span>
+                                                </span>
+                                                <a
+                                                    href={githubUrl}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className={cl("author-gh-link")}
+                                                    title={`Open ${author.name} on GitHub`}
+                                                    onClick={e => e.stopPropagation()}
+                                                >
+                                                    <GitHubIcon size={13} />
+                                                </a>
+                                            </div>
+                                        );
+                                    }) : (
+                                        <span className={cl("filter-empty")}>No matching authors.</span>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {hasActiveFilters && (
+                    <div className={cl("active-chips")}>
+                        {searchValue.state !== PluginStateFilter.ALL && (
+                            <span className={cl("active-chip")}>
+                                <span>{searchValue.state === PluginStateFilter.ENABLED ? "Enabled" : "Disabled"}</span>
+                                <button
+                                    type="button"
+                                    className={cl("active-chip-remove")}
+                                    aria-label="Remove state filter"
+                                    onClick={() => setSearchValue(prev => ({ ...prev, state: PluginStateFilter.ALL }))}
+                                >
+                                    ×
+                                </button>
+                            </span>
+                        )}
+                        {searchValue.sources.map(source => (
+                            <span key={source} className={cl("active-chip")}>
+                                <span>{SOURCE_LABELS[source]}</span>
+                                <button
+                                    type="button"
+                                    className={cl("active-chip-remove")}
+                                    aria-label={`Remove ${SOURCE_LABELS[source]} filter`}
+                                    onClick={() => setSearchValue(prev => ({ ...prev, sources: prev.sources.filter(s => s !== source) }))}
+                                >
+                                    ×
+                                </button>
+                            </span>
+                        ))}
+                        {searchValue.flags.map(flag => (
+                            <span key={flag} className={cl("active-chip")}>
+                                <span>{FLAG_LABELS[flag]}</span>
+                                <button
+                                    type="button"
+                                    className={cl("active-chip-remove")}
+                                    aria-label={`Remove ${FLAG_LABELS[flag]} filter`}
+                                    onClick={() => setSearchValue(prev => ({ ...prev, flags: prev.flags.filter(f => f !== flag) }))}
+                                >
+                                    ×
+                                </button>
+                            </span>
+                        ))}
+                        {searchValue.tags.map(tag => (
+                            <span key={tag} className={cl("active-chip")}>
+                                <span className={cl("active-chip-prefix")}>#</span>
+                                <span>{tag}</span>
+                                <button
+                                    type="button"
+                                    className={cl("active-chip-remove")}
+                                    aria-label={`Remove ${tag} tag filter`}
+                                    onClick={() => setSearchValue(prev => ({ ...prev, tags: prev.tags.filter(t => t !== tag) }))}
+                                >
+                                    ×
+                                </button>
+                            </span>
+                        ))}
+                        {searchValue.authors.map(authorName => {
+                            const authorInfo = authorMap.get(authorName);
+                            const githubUrl = getAuthorGithubUrl(authorName, authorInfo?.github);
                             return (
-                                <Menu.MenuCheckboxItem
-                                    key={tag}
-                                    id={`tag-filter-${tag}`}
-                                    label={tag}
-                                    checked={checked}
-                                    action={() => setSearchValue(prev => ({
-                                        ...prev,
-                                        tags: checked ? prev.tags.filter(t => t !== tag) : [...prev.tags, tag]
-                                    }))}
-                                />
+                                <span key={authorName} className={cl("active-chip")}>
+                                    <span className={cl("active-chip-prefix")}>@</span>
+                                    <span>{authorName}</span>
+                                    <a
+                                        href={githubUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className={cl("active-chip-gh")}
+                                        title={`Open ${authorName} on GitHub`}
+                                    >
+                                        <GitHubIcon size={12} />
+                                    </a>
+                                    <button
+                                        type="button"
+                                        className={cl("active-chip-remove")}
+                                        aria-label={`Remove ${authorName} author filter`}
+                                        onClick={() => setSearchValue(prev => ({ ...prev, authors: prev.authors.filter(a => a !== authorName) }))}
+                                    >
+                                        ×
+                                    </button>
+                                </span>
                             );
                         })}
-                    </Menu.MenuGroup>
-                    {searchValue.tags.length > 0 && (
-                        <Menu.MenuGroup>
-                            <Menu.MenuItem
-                                id="tag-filter-clear"
-                                className="vc-btn-base"
-                                label="Clear tags"
-                                action={() => setSearchValue(prev => ({ ...prev, tags: [] }))}
-                            />
-                        </Menu.MenuGroup>
-                    )}
-                </Menu.Menu>
-            )}
+                        <button
+                            type="button"
+                            className={cl("filter-clear-link")}
+                            onClick={clearAllFilters}
+                        >
+                            Clear all
+                        </button>
+                    </div>
+                )}
+            </ErrorBoundary>
 
             <div className={cl("section-header")}>
                 <Heading tag="h4" className={classes(cl("section-heading"))}>
