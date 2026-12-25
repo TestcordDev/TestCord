@@ -20,7 +20,7 @@ import { classes } from "@utils/misc";
 import { getPluginWarning, PluginWarningInfo } from "@utils/pluginWarnings";
 import { getTestcordModifiedDetails, isTestcordModified, LegacyTestcordIconUrl, ModifiedVencordPluginIconUrl, TestcordPluginIconUrl } from "@utils/testcordIcons";
 import { Plugin, PluginTag } from "@utils/types";
-import { openModal, React, showToast, Toasts, Tooltip } from "@webpack/common";
+import { Checkbox, openModal, React, showToast, Toasts, Tooltip } from "@webpack/common";
 
 import { PluginMeta } from "~plugins";
 
@@ -29,6 +29,8 @@ import { openPluginModal } from "./PluginModal";
 
 const logger = new Logger("PluginCard");
 const cl = classNameFactory("vc-plugins-");
+
+function noop() { }
 
 // Hoisted so each card passes the same array instance across renders.
 type PluginCardSettingPath = `plugins.${string}.enabled` | "useLegacyTestcordIcons";
@@ -104,6 +106,9 @@ interface PluginCardProps extends React.HTMLProps<HTMLDivElement> {
     onMouseLeave?: React.MouseEventHandler<HTMLDivElement>;
     onTagClick?: (tag: PluginTag) => void;
     selectedTags?: readonly PluginTag[] | PluginTag[];
+    selectMode?: boolean;
+    selected?: boolean;
+    onSelectToggle?: (pluginName: string, shiftKey: boolean) => void;
 }
 
 export function PluginCard({
@@ -114,7 +119,10 @@ export function PluginCard({
     onMouseLeave,
     isNew,
     onTagClick,
-    selectedTags
+    selectedTags,
+    selectMode,
+    selected,
+    onSelectToggle
 }: PluginCardProps) {
     const canonicalId = (plugin as any).id ?? plugin.name;
     const pluginMeta = PluginMeta[plugin.name] || { folderName: "", userPlugin: false };
@@ -407,12 +415,39 @@ showToast(msg, Toasts.Type.FAILURE, {
             enabled={isEnabled()}
             setEnabled={toggleEnabled}
             disabled={disabled}
+            className={selectMode ? classes(cl("card-selectable"), selected && cl("card-selected")) : undefined}
+            leadingControl={selectMode ? (
+                <span className={cl("select-checkbox")}>
+                    <Checkbox
+                        value={Boolean(selected)}
+                        displayOnly
+                        size={20}
+                        onChange={noop}
+                    />
+                </span>
+            ) : undefined}
+            role={selectMode ? "checkbox" : undefined}
+            ariaChecked={selectMode ? Boolean(selected) : undefined}
+            tabIndex={selectMode ? 0 : undefined}
+            onClick={selectMode ? e => {
+                onSelectToggle?.(plugin.name, e.shiftKey);
+            } : undefined}
+            onKeyDown={selectMode ? e => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === " " || e.key === "Enter") {
+                    e.preventDefault();
+                    onSelectToggle?.(plugin.name, e.shiftKey);
+                }
+            } : undefined}
             onMouseEnter={onMouseEnter}
             onMouseLeave={onMouseLeave}
             infoButton={
                 <button
-                    role="switch"
-                    onClick={() => openPluginModal(plugin, onRestartNeeded)}
+                    type="button"
+                    onClick={e => {
+                        e.stopPropagation();
+                        openPluginModal(plugin, onRestartNeeded);
+                    }}
                     className={cl("info-button")}
                 >
                     {hasAnyVisibleSettings(plugin)

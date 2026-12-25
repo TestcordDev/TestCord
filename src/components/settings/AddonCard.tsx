@@ -22,10 +22,15 @@ import { Badge } from "@components/Badge";
 import { BaseText } from "@components/BaseText";
 import { Switch } from "@components/Switch";
 import { classNameFactory } from "@utils/css";
+import { classes } from "@utils/misc";
 import { Tooltip, useRef } from "@webpack/common";
-import type { MouseEventHandler, ReactNode } from "react";
+import type { KeyboardEventHandler, MouseEvent, MouseEventHandler, ReactNode } from "react";
 
 const cl = classNameFactory("vc-addon-");
+
+function stopPropagation(e: MouseEvent) {
+    e.stopPropagation();
+}
 
 interface Props {
     name: ReactNode;
@@ -37,6 +42,13 @@ interface Props {
     sourceBadge?: ReactNode;
     warningBadge?: ReactNode;
     tooltip?: string;
+    className?: string;
+    leadingControl?: ReactNode;
+    role?: string;
+    tabIndex?: number;
+    ariaChecked?: boolean;
+    onClick?: MouseEventHandler<HTMLDivElement>;
+    onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
     onMouseEnter?: MouseEventHandler<HTMLDivElement>;
     onMouseLeave?: MouseEventHandler<HTMLDivElement>;
 
@@ -45,17 +57,46 @@ interface Props {
     author?: ReactNode;
 }
 
-export function AddonCard({ disabled, isNew, sourceBadge, warningBadge, tooltip, name, infoButton, footer, author, enabled, setEnabled, description, onMouseEnter, onMouseLeave }: Props) {
+export function AddonCard({
+    disabled,
+    isNew,
+    sourceBadge,
+    warningBadge,
+    tooltip,
+    className,
+    leadingControl,
+    role,
+    tabIndex,
+    ariaChecked,
+    onClick,
+    onKeyDown,
+    name,
+    infoButton,
+    footer,
+    author,
+    enabled,
+    setEnabled,
+    description,
+    onMouseEnter,
+    onMouseLeave
+}: Props) {
     const titleRef = useRef<HTMLDivElement>(null);
     const titleContainerRef = useRef<HTMLDivElement>(null);
 
     return (
         <div
-            className={cl("card", { "card-disabled": disabled })}
+            className={classes(cl("card", { "card-disabled": disabled }), className)}
+            role={role}
+            tabIndex={tabIndex}
+            aria-checked={ariaChecked}
+            onClick={onClick}
+            onKeyDown={onKeyDown}
             onMouseEnter={onMouseEnter}
             onMouseLeave={onMouseLeave}
         >
             <div className={cl("header")}>
+                {leadingControl}
+
                 <div className={cl("name-author")}>
                     <BaseText size="md" weight="bold" className={cl("name")}>
                         <div ref={titleContainerRef} className={cl("title-container")}>
@@ -107,11 +148,21 @@ export function AddonCard({ disabled, isNew, sourceBadge, warningBadge, tooltip,
 
                 {infoButton}
 
-                <Switch
-                    checked={enabled}
-                    onChange={setEnabled}
-                    disabled={disabled}
-                />
+                {onClick ? (
+                    <div className={cl("switch-stop")} onClick={stopPropagation}>
+                        <Switch
+                            checked={enabled}
+                            onChange={setEnabled}
+                            disabled={disabled}
+                        />
+                    </div>
+                ) : (
+                    <Switch
+                        checked={enabled}
+                        onChange={setEnabled}
+                        disabled={disabled}
+                    />
+                )}
             </div>
 
             <div

@@ -116,6 +116,12 @@
     font: inherit;
 }
 
+.vc-addon-switch-stop {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+}
+
 .vc-addon-footer {
     margin-top: auto;
     padding: 10px 14px;

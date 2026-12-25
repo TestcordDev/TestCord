@@ -19,14 +19,15 @@
 import "./styles.css";
 
 import * as DataStore from "@api/DataStore";
-import { isPluginEnabled, pluginRequiresRestart, setPluginEnabledFlag, stopPlugin } from "@api/PluginManager";
-import { useSettings } from "@api/Settings";
+import { isPluginEnabled, pluginRequiresRestart, setPluginEnabledFlag, startDependenciesRecursive, startPlugin, stopPlugin } from "@api/PluginManager";
+import { Settings, useSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Card } from "@components/Card";
 import { Divider } from "@components/Divider";
 import ErrorBoundary from "@components/ErrorBoundary";
+import { FormSwitch } from "@components/FormSwitch";
 import { Heading } from "@components/Heading";
-import { CheckmarkLargeBoldIcon, ChevronSmallDownIcon, GithubIcon, StarFilled, StarOutlined, XSmallIcon } from "@components/Icons";
+import { BookmarkIcon, CheckmarkLargeBoldIcon, ChevronSmallDownIcon, DoubleCheckmarkIcon, GithubIcon, StarFilled, StarOutlined, XSmallIcon } from "@components/Icons";
 import { Paragraph } from "@components/Paragraph";
 import { SettingsTab } from "@components/settings";
 import { ChangeList } from "@utils/ChangeList";
@@ -35,18 +36,21 @@ import { classNameFactory } from "@utils/css";
 import { Logger } from "@utils/Logger";
 import { Margins } from "@utils/margins";
 import { classes } from "@utils/misc";
+import { ModalContent, ModalFooter, openModal, type RenderModalProps } from "@utils/modal";
 import { relaunch } from "@utils/native";
+import { getPluginId } from "@utils/pluginIds";
 import { PluginTarget } from "@utils/pluginTargets";
-import { isExperimentalPlugin, isLegacyPlugin } from "@utils/pluginWarnings";
+import { getPluginWarning, isExperimentalPlugin, isLegacyPlugin } from "@utils/pluginWarnings";
 import { promptToRestart } from "@utils/promptToRestart";
 import { useAwaiter, useCleanupEffect, useIntersection } from "@utils/react";
 import { isTestcordModified } from "@utils/testcordIcons";
 import { Plugin, PluginTag, PluginTags } from "@utils/types";
-import { Alerts, Parser, React, showToast, TabBar, TextInput, Toasts, Tooltip, useCallback, useEffect, useMemo, useRef, useState } from "@webpack/common";
+import { Alerts, Modal, Parser, React, showToast, TabBar, TextInput, Toasts, Tooltip, useCallback, useEffect, useMemo, useRef, useState } from "@webpack/common";
 
 import Plugins, { ExcludedPlugins, PluginMeta } from "~plugins";
 
 import { openSettingsTabModal, wrapTab } from "../BaseTab";
+import { hasPreset, loadPresets, saveSelectedPluginsPreset } from "../presets/presets";
 import { registerJumpListener, setPluginsTabOpener } from "./jumpToPlugin";
 import { resolveNewPlugins } from "./newPlugins";
 import { PluginCard } from "./PluginCard";
@@ -98,7 +102,87 @@ function applyPluginBulk(plugins: Plugin[], enabled: boolean, markRestartNeeded:
     return changed;
 }
 
-function ReloadRequiredCard({ required }: { required: boolean; }) {
+const LIVE_BULK_LIMIT = 15;
+
+function isPluginFavorited(plugin: Plugin, pluginSettings: Record<string, { isFavorite?: boolean; }>): boolean {
+    const canonicalId = getPluginId(plugin);
+    return Boolean(pluginSettings[canonicalId]?.isFavorite ?? pluginSettings[plugin.name]?.isFavorite);
+}
+
+function setPluginFavoriteFlag(plugin: Plugin, favorite: boolean) {
+    const canonicalId = getPluginId(plugin);
+    const allPlugins = Settings.plugins as Record<string, { enabled?: boolean; isFavorite?: boolean; }>;
+    allPlugins[canonicalId] ??= {};
+    allPlugins[canonicalId].isFavorite = favorite;
+    if (canonicalId !== plugin.name) {
+        allPlugins[plugin.name] ??= {};
+        allPlugins[plugin.name].isFavorite = favorite;
+    }
+}
+
+function SaveSelectedPresetModal({
+    modalProps,
+    count,
+    onSave,
+}: {
+    modalProps: RenderModalProps;
+    count: number;
+    onSave: (name: string, forceEnabled: boolean) => void | Promise<void>;
+}) {
+    const [name, setName] = useState("");
+    const [forceEnabled, setForceEnabled] = useState(true);
+    const trimmed = name.trim();
+
+    const submit = () => {
+        if (!trimmed) return;
+        modalProps.onClose();
+        void onSave(trimmed, forceEnabled);
+    };
+
+    return (
+        <Modal
+            title={<Heading tag="h3" className={cl("preset-modal-title")}>Save selected as preset</Heading>}
+            {...modalProps}
+            size="md"
+        >
+            <ModalContent className={cl("preset-modal-content")}>
+                <Paragraph className={cl("preset-modal-desc")}>
+                    Captures <b>{count}</b> selected plugin{count === 1 ? "" : "s"} and their current settings.
+                </Paragraph>
+                <TextInput
+                    value={name}
+                    onChange={setName}
+                    placeholder="Preset name"
+                    autoFocus
+                    onKeyDown={e => {
+                        if (e.key === "Enter") submit();
+                    }}
+                />
+                <FormSwitch
+                    value={forceEnabled}
+                    onChange={setForceEnabled}
+                    title="Save selected plugins as enabled"
+                    description="When on, applying this preset turns all selected plugins on. Turn off to preserve each plugin's current enabled state."
+                    hideBorder
+                />
+            </ModalContent>
+            <ModalFooter className={cl("preset-modal-footer")}>
+                <Button variant="secondary" onClick={modalProps.onClose}>Cancel</Button>
+                <Button onClick={submit} disabled={!trimmed}>Save Preset</Button>
+            </ModalFooter>
+        </Modal>
+    );
+}
+
+function ReloadRequiredCard({
+    required,
+    selectMode,
+    onToggleSelectMode,
+}: {
+    required: boolean;
+    selectMode: boolean;
+    onToggleSelectMode: () => void;
+}) {
     return (
         <Card className={classes(cl("info-card"), required && "vc-warning-card")}>
             <div className={cl("info-card-content")}>
@@ -117,13 +201,32 @@ function ReloadRequiredCard({ required }: { required: boolean; }) {
                     </>
                 )}
             </div>
-            {required && (
-                <div className={cl("info-card-actions")}>
+            <div className={cl("info-card-actions")}>
+                <Tooltip text={selectMode ? "Exit multi-select mode" : "Select multiple plugins for bulk actions"}>
+                    {tooltipProps => (
+                        <Button
+                            {...tooltipProps}
+                            type="button"
+                            variant="secondary"
+                            size="small"
+                            aria-pressed={selectMode}
+                            className={classes(cl("select-toggle"), selectMode && cl("select-toggle-active"))}
+                            onClick={onToggleSelectMode}
+                        >
+                            {selectMode
+                                ? <XSmallIcon width={14} height={14} aria-hidden />
+                                : <DoubleCheckmarkIcon width={15} height={15} aria-hidden />
+                            }
+                            <span>{selectMode ? "Done" : "Select"}</span>
+                        </Button>
+                    )}
+                </Tooltip>
+                {required && (
                     <Button variant="primary" className={cl("restart-button")} onClick={relaunch}>
                         Restart
                     </Button>
-                </div>
-            )}
+                )}
+            </div>
         </Card>
     );
 }
@@ -368,6 +471,9 @@ function PluginSettings() {
     const [filterTab, setFilterTab] = useState<FilterPanelTab>("general");
     const [tagQuery, setTagQuery] = useState("");
     const [authorQuery, setAuthorQuery] = useState("");
+    const [selectMode, setSelectMode] = useState(false);
+    const [selectedNames, setSelectedNames] = useState<Set<string>>(() => new Set());
+    const lastSelectedRef = useRef<string | null>(null);
     const [, forceBulkUpdate] = React.useReducer(x => x + 1, 0);
 
     useEffect(() => {
@@ -554,8 +660,8 @@ function PluginSettings() {
         // plugin was favorited, so the order only refreshed on remount. Doing it here costs
         // two cheap passes and reuses a memo that already re-runs on settings changes.
         const ordered = [
-            ...sortedPlugins.filter(p => settings.plugins[p.name]?.isFavorite),
-            ...sortedPlugins.filter(p => !settings.plugins[p.name]?.isFavorite)
+            ...sortedPlugins.filter(p => isPluginFavorited(p, settings.plugins)),
+            ...sortedPlugins.filter(p => !isPluginFavorited(p, settings.plugins))
         ];
 
         const { sources, flags } = searchValue;
@@ -569,7 +675,7 @@ function PluginSettings() {
 
             if (!matchesBaseFilters(p)) continue;
 
-            const flagValues = getPluginFlagValues(p, Boolean(settings.plugins[p.name]?.isFavorite), newPluginsSet);
+            const flagValues = getPluginFlagValues(p, isPluginFavorited(p, settings.plugins), newPluginsSet);
 
             let failedFlags = 0;
             let singleFailedFlag: PluginFlagFilter | null = null;
@@ -723,8 +829,46 @@ function PluginSettings() {
         }
     }, [isSentinelVisible, visibleCount, filteredPlugins.length, loadMore]);
 
+    const toggleSelectMode = useCallback(() => {
+        setSelectMode(prev => {
+            if (prev) {
+                setSelectedNames(new Set());
+                lastSelectedRef.current = null;
+            }
+            return !prev;
+        });
+    }, []);
+
+    const handleSelectToggle = useCallback((pluginName: string, shiftKey: boolean) => {
+        setSelectedNames(prev => {
+            const next = new Set(prev);
+            const anchor = lastSelectedRef.current;
+
+            if (shiftKey && anchor && anchor !== pluginName) {
+                const start = filteredPlugins.findIndex(p => p.name === anchor);
+                const end = filteredPlugins.findIndex(p => p.name === pluginName);
+                if (start !== -1 && end !== -1) {
+                    const shouldSelect = !prev.has(pluginName);
+                    const [lo, hi] = start < end ? [start, end] : [end, start];
+                    for (let i = lo; i <= hi; i++) {
+                        if (shouldSelect) next.add(filteredPlugins[i].name);
+                        else next.delete(filteredPlugins[i].name);
+                    }
+                    lastSelectedRef.current = pluginName;
+                    return next;
+                }
+            }
+
+            if (next.has(pluginName)) next.delete(pluginName);
+            else next.add(pluginName);
+            lastSelectedRef.current = pluginName;
+            return next;
+        });
+    }, [filteredPlugins]);
+
     const visiblePlugins = useMemo(() => filteredPlugins.slice(0, visibleCount).map(p => {
         const enabledDeps = depMap[p.name]?.filter(isPluginEnabled);
+        const isSelected = selectMode && selectedNames.has(p.name);
         if (p.isDependency || enabledDeps?.length) {
             const tooltipText = enabledDeps?.length
                 ? <PluginDependencyList deps={enabledDeps} />
@@ -742,6 +886,9 @@ function PluginSettings() {
                             isNew={newPluginsSet?.has(p.name)}
                             onTagClick={handleTagClick}
                             selectedTags={effectiveSelectedTags}
+                            selectMode={selectMode}
+                            selected={isSelected}
+                            onSelectToggle={handleSelectToggle}
                         />
                     )}
                 </Tooltip>
@@ -756,10 +903,13 @@ function PluginSettings() {
                 isNew={newPluginsSet?.has(p.name)}
                 onTagClick={handleTagClick}
                 selectedTags={effectiveSelectedTags}
+                selectMode={selectMode}
+                selected={isSelected}
+                onSelectToggle={handleSelectToggle}
                 key={p.name}
             />
         );
-    }), [filteredPlugins, visibleCount, depMap, settings.plugins, newPluginsSet, handleRestartNeeded, handleTagClick, effectiveSelectedTags]);
+    }), [filteredPlugins, visibleCount, depMap, settings.plugins, newPluginsSet, handleRestartNeeded, handleTagClick, effectiveSelectedTags, selectMode, selectedNames, handleSelectToggle]);
 
     const visibleTags = useMemo(() => {
         const q = tagQuery.trim().toLowerCase();
@@ -837,9 +987,292 @@ function PluginSettings() {
         });
     };
 
+    const selectedPluginList = useMemo(() => {
+        if (!selectedNames.size) return [];
+        return sortedPlugins.filter(p => selectedNames.has(p.name));
+    }, [sortedPlugins, selectedNames]);
+
+    const selectedDisabledPlugins = selectedPluginList.filter(p => !isPluginEnabled(p.name));
+    const selectedEnabledPlugins = selectedPluginList.filter(p => isPluginEnabled(p.name) && !p.required);
+    const allFilteredSelected = filteredPlugins.length > 0 && filteredPlugins.every(p => selectedNames.has(p.name));
+    const allSelectedFavorited = selectedPluginList.length > 0 && selectedPluginList.every(p => isPluginFavorited(p, settings.plugins));
+
+    const toggleSelectFiltered = () => {
+        setSelectedNames(prev => {
+            const next = new Set(prev);
+            if (allFilteredSelected) {
+                for (const p of filteredPlugins) next.delete(p.name);
+            } else {
+                for (const p of filteredPlugins) next.add(p.name);
+            }
+            return next;
+        });
+        lastSelectedRef.current = null;
+    };
+
+    const clearSelection = () => {
+        setSelectedNames(new Set());
+        lastSelectedRef.current = null;
+    };
+
+    const enableSelected = () => {
+        const targets = selectedDisabledPlugins;
+        if (!targets.length) return;
+
+        const warned = targets.filter(p => {
+            const w = getPluginWarning(p);
+            return w?.type === "experimental" || w?.type === "legacy";
+        });
+
+        const run = () => {
+            if (targets.length > LIVE_BULK_LIMIT) {
+                const toEnable: Plugin[] = [];
+                const seen = new Set<string>();
+                const collectWithDeps = (plugin: Plugin) => {
+                    if (seen.has(plugin.name)) return;
+                    seen.add(plugin.name);
+                    for (const depName of plugin.dependencies ?? []) {
+                        const dep = Plugins[depName];
+                        if (dep && !isPluginEnabled(dep.name)) collectWithDeps(dep);
+                    }
+                    toEnable.push(plugin);
+                };
+                for (const p of targets) collectWithDeps(p);
+                const changed = applyPluginBulk(toEnable, true, handleRestartNeeded);
+                forceBulkUpdate();
+                showToast(`Enabled ${changed.length} plugin${changed.length === 1 ? "" : "s"}. Restart to apply.`, Toasts.Type.SUCCESS);
+                return;
+            }
+
+            let liveCount = 0;
+            let restartCount = 0;
+            let failedCount = 0;
+
+            for (const p of targets) {
+                const { restartNeeded: depRestart, failures } = startDependenciesRecursive(p);
+                if (failures.length) {
+                    logger.error(`Failed to start dependencies for ${p.name}: ${failures.join(", ")}`);
+                    failedCount++;
+                    continue;
+                }
+
+                if (depRestart || pluginRequiresRestart(p)) {
+                    setPluginEnabledFlag(p, true);
+                    handleRestartNeeded(p.name, "enabled");
+                    restartCount++;
+                    continue;
+                }
+
+                setPluginEnabledFlag(p, true);
+                if (!startPlugin(p)) {
+                    setPluginEnabledFlag(p, false);
+                    failedCount++;
+                    continue;
+                }
+                liveCount++;
+            }
+
+            forceBulkUpdate();
+            const total = liveCount + restartCount;
+            if (total > 0) {
+                const restartNote = restartCount > 0 ? ` (${restartCount} require${restartCount === 1 ? "s" : ""} restart)` : "";
+                showToast(`Enabled ${total} plugin${total === 1 ? "" : "s"}${restartNote}.`, Toasts.Type.SUCCESS);
+            }
+            if (failedCount > 0) {
+                showErrorToast(`Failed to enable ${failedCount} plugin${failedCount === 1 ? "" : "s"}.`);
+            }
+        };
+
+        if (targets.length > LIVE_BULK_LIMIT || warned.length > 0) {
+            Alerts.show({
+                title: `Enable ${targets.length} selected plugin${targets.length === 1 ? "" : "s"}?`,
+                body: (
+                    <>
+                        <Paragraph>
+                            This will enable <b>{targets.length}</b> selected plugin{targets.length === 1 ? "" : "s"}.
+                            {targets.length > LIVE_BULK_LIMIT && " Changes will take effect after a restart."}
+                        </Paragraph>
+                        {warned.length > 0 && (
+                            <Paragraph className={Margins.top8}>
+                                Includes <b>{warned.length}</b> experimental or legacy plugin{warned.length === 1 ? "" : "s"}.
+                            </Paragraph>
+                        )}
+                    </>
+                ),
+                confirmText: "Enable",
+                cancelText: "Cancel",
+                onConfirm: run,
+            });
+            return;
+        }
+
+        run();
+    };
+
+    const disableSelected = () => {
+        if (!selectedEnabledPlugins.length) return;
+
+        const disableSet = new Set(selectedEnabledPlugins.map(p => p.name));
+        let pruned = true;
+        while (pruned) {
+            pruned = false;
+            for (const name of disableSet) {
+                const blockedByActiveDependent = depMap[name]?.some(
+                    depName => isPluginEnabled(depName) && !disableSet.has(depName)
+                );
+                if (blockedByActiveDependent) {
+                    disableSet.delete(name);
+                    pruned = true;
+                }
+            }
+        }
+
+        const targets = selectedEnabledPlugins.filter(p => disableSet.has(p.name));
+        const skippedDeps = selectedEnabledPlugins.length - targets.length;
+
+        if (!targets.length) {
+            showErrorToast("Selected plugins are required by other enabled plugins.");
+            return;
+        }
+
+        const run = () => {
+            if (targets.length > LIVE_BULK_LIMIT) {
+                const changed = applyPluginBulk(targets, false, handleRestartNeeded);
+                forceBulkUpdate();
+                const skippedNote = skippedDeps > 0 ? ` (${skippedDeps} skipped as dependencies)` : "";
+                showToast(`Disabled ${changed.length} plugin${changed.length === 1 ? "" : "s"}${skippedNote}. Restart to apply.`, Toasts.Type.SUCCESS);
+                return;
+            }
+
+            let liveCount = 0;
+            let restartCount = 0;
+            let failedCount = 0;
+
+            for (const p of targets) {
+                if (pluginRequiresRestart(p)) {
+                    setPluginEnabledFlag(p, false);
+                    handleRestartNeeded(p.name, "enabled");
+                    restartCount++;
+                    continue;
+                }
+
+                if (!p.started) {
+                    setPluginEnabledFlag(p, false);
+                    liveCount++;
+                    continue;
+                }
+
+                try {
+                    if (stopPlugin(p)) {
+                        setPluginEnabledFlag(p, false);
+                        liveCount++;
+                    } else {
+                        failedCount++;
+                    }
+                } catch (e) {
+                    logger.error(`Error while stopping plugin ${p.name}`, e);
+                    failedCount++;
+                }
+            }
+
+            forceBulkUpdate();
+            const total = liveCount + restartCount;
+            if (total > 0) {
+                const notes: string[] = [];
+                if (restartCount > 0) notes.push(`${restartCount} require${restartCount === 1 ? "s" : ""} restart`);
+                if (skippedDeps > 0) notes.push(`${skippedDeps} skipped as dependencies`);
+                const suffix = notes.length ? ` (${notes.join(", ")})` : "";
+                showToast(`Disabled ${total} plugin${total === 1 ? "" : "s"}${suffix}.`, Toasts.Type.SUCCESS);
+            }
+            if (failedCount > 0) {
+                showErrorToast(`Failed to disable ${failedCount} plugin${failedCount === 1 ? "" : "s"}.`);
+            }
+        };
+
+        if (targets.length > LIVE_BULK_LIMIT) {
+            Alerts.show({
+                title: `Disable ${targets.length} selected plugin${targets.length === 1 ? "" : "s"}?`,
+                body: (
+                    <Paragraph>
+                        This will disable <b>{targets.length}</b> selected plugin{targets.length === 1 ? "" : "s"}.
+                        Changes will take effect after a restart.
+                    </Paragraph>
+                ),
+                confirmText: "Disable",
+                confirmColor: "danger",
+                cancelText: "Cancel",
+                onConfirm: run,
+            });
+            return;
+        }
+
+        run();
+    };
+
+    const toggleFavoriteSelected = () => {
+        if (!selectedPluginList.length) return;
+        const nextFav = !allSelectedFavorited;
+        for (const p of selectedPluginList) {
+            setPluginFavoriteFlag(p, nextFav);
+        }
+        forceBulkUpdate();
+        showToast(
+            `${nextFav ? "Favorited" : "Unfavorited"} ${selectedPluginList.length} plugin${selectedPluginList.length === 1 ? "" : "s"}.`,
+            Toasts.Type.SUCCESS
+        );
+    };
+
+    const saveSelectedAsPreset = () => {
+        if (!selectedPluginList.length) return;
+        const snapshot = selectedPluginList.map(p => ({
+            id: getPluginId(p),
+            enabled: isPluginEnabled(p.name),
+        }));
+
+        openModal(modalProps => (
+            <SaveSelectedPresetModal
+                modalProps={modalProps}
+                count={snapshot.length}
+                onSave={async (name, forceEnabled) => {
+                    try {
+                        await loadPresets();
+                        const commitSave = () => {
+                            saveSelectedPluginsPreset(name, Date.now(), snapshot, forceEnabled);
+                            showToast(
+                                `Saved preset "${name}" with ${snapshot.length} plugin${snapshot.length === 1 ? "" : "s"}.`,
+                                Toasts.Type.SUCCESS
+                            );
+                        };
+
+                        if (hasPreset(name)) {
+                            Alerts.show({
+                                title: `Overwrite "${name}"?`,
+                                body: "A preset with that name already exists. Overwriting replaces its saved plugins.",
+                                confirmText: "Overwrite",
+                                confirmColor: "danger",
+                                cancelText: "Cancel",
+                                onConfirm: commitSave,
+                            });
+                            return;
+                        }
+
+                        commitSave();
+                    } catch (err) {
+                        logger.error("Failed to save selected plugins preset", err);
+                        showErrorToast("Failed to save preset.");
+                    }
+                }}
+            />
+        ));
+    };
+
     return (
         <SettingsTab>
-            <ReloadRequiredCard required={changes.hasChanges} />
+            <ReloadRequiredCard
+                required={changes.hasChanges}
+                selectMode={selectMode}
+                onToggleSelectMode={toggleSelectMode}
+            />
 
             <div className={cl("stats-container")}>
                 <StockPluginsCard
@@ -1250,27 +1683,113 @@ function PluginSettings() {
                 <Heading tag="h4" className={classes(cl("section-heading"))}>
                     Plugins <span className={cl("match-count")}>({filteredPlugins.length})</span>
                 </Heading>
-                <div className={cl("header-actions")}>
-                    <Button
-                        variant="secondary"
-                        size="small"
-                        className={cl("enable-all-btn")}
-                        disabled={allEnableablePlugins.length === 0}
-                        onClick={enableAllPlugins}
-                    >
-                        Enable All Plugins
-                    </Button>
-                    <Button
-                        variant="secondary"
-                        size="small"
-                        className={classes("vc-plugins-disable-warning", cl("disable-all-btn"))}
-                        disabled={enabledPlugins.length === 0}
-                        onClick={() => openWarningModal(null, undefined, false, enabledPlugins.length, resetCheckAndDo)}
-                    >
-                        Disable All Plugins
-                    </Button>
-                </div>
+                {!selectMode && (
+                    <div className={cl("header-actions")}>
+                        <Button
+                            variant="secondary"
+                            size="small"
+                            className={cl("enable-all-btn")}
+                            disabled={allEnableablePlugins.length === 0}
+                            onClick={enableAllPlugins}
+                        >
+                            Enable All Plugins
+                        </Button>
+                        <Button
+                            variant="secondary"
+                            size="small"
+                            className={classes("vc-plugins-disable-warning", cl("disable-all-btn"))}
+                            disabled={enabledPlugins.length === 0}
+                            onClick={() => openWarningModal(null, undefined, false, enabledPlugins.length, resetCheckAndDo)}
+                        >
+                            Disable All Plugins
+                        </Button>
+                    </div>
+                )}
             </div>
+
+            {selectMode && (
+                <div className={cl("select-bar")} role="toolbar" aria-label="Bulk plugin actions">
+                    <div className={cl("select-bar-meta")}>
+                        <span className={cl("select-bar-count")}>
+                            {selectedNames.size} selected
+                        </span>
+                        <button
+                            type="button"
+                            className={cl("select-bar-link")}
+                            disabled={filteredPlugins.length === 0}
+                            onClick={toggleSelectFiltered}
+                        >
+                            {allFilteredSelected ? "Deselect filtered" : `Select filtered (${filteredPlugins.length})`}
+                        </button>
+                        {selectedNames.size > 0 && (
+                            <button
+                                type="button"
+                                className={cl("select-bar-link")}
+                                onClick={clearSelection}
+                            >
+                                Clear
+                            </button>
+                        )}
+                    </div>
+                    <div className={cl("select-bar-actions")}>
+                        <Tooltip text={selectedDisabledPlugins.length ? `Enable ${selectedDisabledPlugins.length} disabled plugin${selectedDisabledPlugins.length === 1 ? "" : "s"}` : "No disabled plugins selected"}>
+                            {tooltipProps => (
+                                <span {...tooltipProps} className={cl("select-action-wrap")}>
+                                    <Button
+                                        type="button"
+                                        variant="secondary"
+                                        size="small"
+                                        disabled={selectedDisabledPlugins.length === 0}
+                                        onClick={enableSelected}
+                                    >
+                                        Enable
+                                    </Button>
+                                </span>
+                            )}
+                        </Tooltip>
+                        <Tooltip text={selectedEnabledPlugins.length ? `Disable ${selectedEnabledPlugins.length} enabled plugin${selectedEnabledPlugins.length === 1 ? "" : "s"}` : "No enabled plugins selected"}>
+                            {tooltipProps => (
+                                <span {...tooltipProps} className={cl("select-action-wrap")}>
+                                    <Button
+                                        type="button"
+                                        variant="secondary"
+                                        size="small"
+                                        disabled={selectedEnabledPlugins.length === 0}
+                                        onClick={disableSelected}
+                                    >
+                                        Disable
+                                    </Button>
+                                </span>
+                            )}
+                        </Tooltip>
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            size="small"
+                            className={classes(cl("select-action-btn"), allSelectedFavorited && cl("select-action-fav-active"))}
+                            disabled={selectedPluginList.length === 0}
+                            onClick={toggleFavoriteSelected}
+                        >
+                            {allSelectedFavorited
+                                ? <StarFilled width={14} height={14} aria-hidden />
+                                : <StarOutlined width={14} height={14} aria-hidden />
+                            }
+                            <span>{allSelectedFavorited ? "Unfavorite" : "Favorite"}</span>
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            size="small"
+                            className={cl("select-action-btn")}
+                            disabled={selectedPluginList.length === 0}
+                            onClick={saveSelectedAsPreset}
+                        >
+                            <BookmarkIcon width={14} height={14} aria-hidden />
+                            <span>Save Preset</span>
+                        </Button>
+                    </div>
+                </div>
+            )}
 
             {filteredPlugins.length || requiredPlugins.length
                 ? (

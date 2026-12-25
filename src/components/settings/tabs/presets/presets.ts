@@ -267,6 +267,36 @@ export async function savePreset(name: string, createdAt: number, scope: ScopeKe
     persist();
 }
 
+export function saveSelectedPluginsPreset(
+    name: string,
+    createdAt: number,
+    selected: readonly { id: string; enabled: boolean; }[],
+    forceEnabled: boolean
+): void {
+    materializePluginSettings();
+
+    const existing = store()[name];
+    const ordered = listPresets().filter(p => typeof p.order === "number");
+    const order = existing?.order ?? (ordered.length ? Math.min(...ordered.map(p => p.order!)) - 1 : undefined);
+    const captured: Preset["plugins"] = {};
+
+    for (const { id, enabled } of selected) {
+        const raw = PlainSettings.plugins[id];
+        const entry = raw ? structuredClone(raw) : { enabled: false };
+        entry.enabled = forceEnabled ? true : enabled;
+        captured[id] = entry;
+    }
+
+    const preset: Preset = { name, createdAt, plugins: captured, scope: ["plugins"] };
+    if (order !== undefined) preset.order = order;
+    if (existing?.restoreSettings !== undefined) preset.restoreSettings = existing.restoreSettings;
+    if (existing?.forceApply !== undefined) preset.forceApply = existing.forceApply;
+    if (existing?.liveBackup) preset.liveBackup = true;
+
+    store()[name] = preset;
+    persist();
+}
+
 export function deletePreset(name: string): void {
     delete store()[name];
     persist();
