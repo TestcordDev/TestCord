@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { findStore } from "@webpack";
+import { LocaleStore } from "@webpack/common";
 
 const strings = {
     en: {
@@ -388,16 +388,10 @@ const strings = {
 } as Record<string, Record<string, string>>;
 
 const fallback = strings.en;
-let localeStore: any;
 
 function locale(): string {
-    try {
-        localeStore ??= findStore("LocaleStore");
-        const value = localeStore?.locale ?? localeStore?.getLocale?.() ?? navigator.language;
-        return String(value ?? "en").slice(0, 2).toLowerCase();
-    } catch {
-        return "en";
-    }
+    const value = LocaleStore?.locale ?? globalThis.navigator?.language;
+    return String(value ?? "en").slice(0, 2).toLowerCase();
 }
 
 /** Same contract as the upstream string table: a key, optional {placeholders}, per LocaleStore language */

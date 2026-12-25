@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { PluginHealth } from "@api/PluginHealth";
 import { Logger } from "@utils/Logger";
 import type { Plugin } from "@utils/types";
 
@@ -1215,6 +1216,8 @@ export const PluginProfiler = {
         };
     }
 };
+
+PluginHealth.setActivePluginProvider(() => activeStack.length > 0 ? activeStack[activeStack.length - 1] : null);
 
 // Global inspection binding
 if (typeof globalThis !== "undefined") {

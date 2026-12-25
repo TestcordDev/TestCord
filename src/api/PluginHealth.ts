@@ -171,6 +171,7 @@ const DB_KEY_HISTORY = "PluginHealthHistory_v1";
 const registry = new Map<string, PluginHealthEntry>();
 const listeners = new Set<() => void>();
 let runtimeHookProvider: ((plugin: string) => RuntimeHookEvidence[]) | null = null;
+let activePluginProvider: (() => string | null) | null = null;
 
 const currentSession: SessionRecord = createSession();
 let history: SessionRecord[] = [];
@@ -432,6 +433,40 @@ export const PluginHealth = {
     },
 
     /**
+     * Record a failed webpack module/store lookup (`webpack.find*`).
+     * Attributes to the active profiled plugin when available, falling back to
+     * stack path matching or "Unknown source", and collapses duplicate misses.
+     */
+    recordWebpackFailure(method: string, filter: readonly unknown[], error: Error) {
+        const plugin = resolvePluginName(error.stack);
+        const source = `webpack.${method}`;
+        const filterDesc = filter.map(item => {
+            if (typeof item === "string") return JSON.stringify(item);
+            if (item instanceof RegExp) return item.toString();
+            if (typeof item === "function") return (item.name || item.toString().slice(0, 120)).replace(/\s+/g, " ");
+            return String(item).replace(/\s+/g, " ");
+        }).join(", ");
+        const firstLine = filterDesc ? `${error.message} (${filterDesc})` : error.message;
+        const entry = ensureEntry(plugin);
+        const duplicate = entry.runtimeErrors.find(e =>
+            e.source === source && e.error.split("\n")[0] === firstLine
+        );
+        if (duplicate) {
+            duplicate.at = Date.now();
+            notify();
+            return;
+        }
+        const body = error.stack ? `${firstLine}\n${error.stack}` : firstLine;
+        push(entry.runtimeErrors, {
+            source,
+            error: truncate(body),
+            at: Date.now()
+        });
+        bumpSessionCounter(plugin, "runtimeErrors");
+        notify();
+    },
+
+    /**
      * Register the set of plugins currently enabled in this session. This
      * lets us compute "sessions seen" for the stability score — a plugin
      * that was disabled during a session cannot have "broken" that session.
@@ -595,6 +630,10 @@ export const PluginHealth = {
     setRuntimeHookProvider(provider: ((plugin: string) => RuntimeHookEvidence[]) | null) {
         runtimeHookProvider = provider;
         notify();
+    },
+
+    setActivePluginProvider(provider: (() => string | null) | null) {
+        activePluginProvider = provider;
     },
 
     // ─── Source Change Settings ─────────────────────────────
@@ -842,8 +881,21 @@ if (typeof globalThis !== "undefined") {
 const GLOBAL_ERROR_PLUGIN_PATTERNS = [
     /testcordplugins[/\\]([^/\\]+?)[/\\]/,
     /equicordplugins[/\\]([^/\\]+?)[/\\]/,
-    /userplugins[/\\]([^/\\]+?)[/\\]/
+    /userplugins[/\\]([^/\\]+?)[/\\]/,
+    /[/\\]plugins[/\\]([^/\\]+?)[/\\]/
 ];
+
+function resolvePluginName(stack?: string): string {
+    const active = activePluginProvider?.();
+    if (active) return active;
+    if (stack) {
+        for (const pattern of GLOBAL_ERROR_PLUGIN_PATTERNS) {
+            const match = stack.match(pattern);
+            if (match) return match[1];
+        }
+    }
+    return "Unknown source";
+}
 let lastUnknownErrorAt = 0;
 
 const IGNORED_GLOBAL_ERROR_PATTERNS = [
@@ -915,14 +967,7 @@ function attributeGlobalError(source: string, error: unknown) {
 
         if (isIgnoredGlobalError(message, stack)) return;
 
-        let plugin = "Unknown source";
-        for (const pattern of GLOBAL_ERROR_PLUGIN_PATTERNS) {
-            const match = stack.match(pattern);
-            if (match) {
-                plugin = match[1];
-                break;
-            }
-        }
+        const plugin = resolvePluginName(stack);
         if (plugin === "Unknown source") {
             // Discord's own code is noisy; keep unattributed errors but
             // throttle them so they cannot flood the buffer.

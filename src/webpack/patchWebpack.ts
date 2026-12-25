@@ -1509,6 +1509,15 @@ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory):
                     + error,
                     IS_DEV ? patchedSource : undefined
                 );
+                for (const entry of applied ?? []) {
+                    PluginHealth.recordPatchFailure(entry.plugin, {
+                        kind: "errored",
+                        find: entry.find,
+                        match: String(entry.match),
+                        moduleId: moduleIdStr,
+                        error
+                    });
+                }
                 patchedFactory = originalFactory;
                 patchedSource = patchedCode;
             } else {

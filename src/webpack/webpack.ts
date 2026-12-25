@@ -16,6 +16,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
+import { PluginHealth } from "@api/PluginHealth";
 import { traceFunction } from "@debug/Tracer";
 import { makeLazy, proxyLazy } from "@utils/lazy";
 import { LazyComponent } from "@utils/lazyReact";
@@ -47,13 +48,12 @@ let cachedLibdiscoreExports: Record<string, any> | null = null;
 let libdiscoreInitAttempted = false;
 
 function initLibdiscoreCache() {
-    if (libdiscoreInitAttempted) return;
+    if (libdiscoreInitAttempted || cache == null) return;
     libdiscoreInitAttempted = true;
     try {
-        // findByCode throws in dev builds when the module is absent; a missing
-        // libdiscore wasm is not fatal, so swallow it rather than crashing the
-        // plugin that called findStore.
-        const getLibdiscore = findByCode("libdiscoreWasm is not initialized");
+        // Missing libdiscore wasm is not fatal; keep it indirect so it does not
+        // spam console errors or PluginHealth on builds without it.
+        const getLibdiscore = find(filters.byCode("libdiscoreWasm is not initialized"), { isIndirect: true });
         cachedLibdiscoreExports = getLibdiscore?.();
     } catch {
         cachedLibdiscoreExports = null;
@@ -522,6 +522,10 @@ export function handleModuleNotFound(method: string, ...filter: unknown[]) {
         return;
     }
     logger.error(err, "Filter:", filter);
+
+    if (!IS_REPORTER && !IS_ANTI_CRASH_TEST) {
+        PluginHealth.recordWebpackFailure(method, filter, err);
+    }
 
     // Strict behaviour in DevBuilds to fail early and make sure the issue is found
     if (IS_DEV && !devToolsOpen)
