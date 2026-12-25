@@ -30,11 +30,7 @@ import {
     safeCosmeticMediaUrl,
     withAvatarPalette,
 } from "../src/plugins/_api/cosmetics/cosmeticsModel";
-import {
-    EXPERIMENTAL_API_TAB_KEYS,
-    isExperimentalApiTabKey,
-    resolveVisibleTestcordTabs,
-} from "../src/utils/testcordTabVisibility";
+import { resolveVisibleTestcordTabs } from "../src/utils/testcordTabVisibility";
 
 function encode3y3(ascii: string): string {
     return Array.from(ascii, ch => String.fromCodePoint(ch.codePointAt(0)! + 0xe0000)).join("");
@@ -519,7 +515,7 @@ describe("Testcord Cosmetics encrypted blob crypto", () => {
     });
 });
 
-describe("Experimental Testcord API settings tab gating", () => {
+describe("Testcord API settings tab visibility", () => {
     const allTabKeys = [
         "testcord_main",
         "testcord_privacy_security",
@@ -530,42 +526,29 @@ describe("Experimental Testcord API settings tab gating", () => {
         "testcord_updater",
     ];
 
-    it("hides Testcord Badges and Testcord Cosmetics by default when experimental API setting is disabled", () => {
-        assert.equal(isExperimentalApiTabKey("testcord_badges"), true);
-        assert.equal(isExperimentalApiTabKey("testcord_cosmetics"), true);
-        assert.equal(EXPERIMENTAL_API_TAB_KEYS.size, 2);
-
-        const defaultVisible = resolveVisibleTestcordTabs(allTabKeys, undefined, new Set(), false);
-        assert.equal(defaultVisible.includes("testcord_badges"), false);
-        assert.equal(defaultVisible.includes("testcord_cosmetics"), false);
+    it("shows Testcord Badges and Testcord Cosmetics by default", () => {
+        const defaultVisible = resolveVisibleTestcordTabs(allTabKeys, undefined, new Set());
+        assert.equal(defaultVisible.includes("testcord_badges"), true);
+        assert.equal(defaultVisible.includes("testcord_cosmetics"), true);
         assert.equal(defaultVisible.includes("testcord_plugins"), true);
-
-        // Even if an older config previously stored testcord_badges as visible, disabling experimental hides it.
-        const previouslyStored = resolveVisibleTestcordTabs(
-            allTabKeys,
-            ["testcord_main", "testcord_plugins", "testcord_badges", "testcord_cosmetics"],
-            new Set(allTabKeys),
-            false
-        );
-        assert.equal(previouslyStored.includes("testcord_badges"), false);
-        assert.equal(previouslyStored.includes("testcord_cosmetics"), false);
     });
 
-    it("unhides both Testcord Badges and Testcord Cosmetics when experimental API setting is enabled", () => {
-        const enabledDefault = resolveVisibleTestcordTabs(allTabKeys, undefined, new Set(), true);
-        assert.equal(enabledDefault.includes("testcord_badges"), true);
-        assert.equal(enabledDefault.includes("testcord_cosmetics"), true);
-
-        // If user edited unrelated tabs while experimental was off, experimental keys were not marked known
-        // and therefore unhide automatically when experimental is turned on.
-        const enabledAfterNonExpEdit = resolveVisibleTestcordTabs(
+    it("unhides Testcord Badges and Testcord Cosmetics when unknown from older configs while preserving explicit hides", () => {
+        const migrated = resolveVisibleTestcordTabs(
             allTabKeys,
             ["testcord_main", "testcord_plugins"],
-            new Set(["testcord_main", "testcord_privacy_security", "testcord_plugins", "testcord_themes", "testcord_updater"]),
-            true
+            new Set(["testcord_main", "testcord_privacy_security", "testcord_plugins", "testcord_themes", "testcord_updater"])
         );
-        assert.equal(enabledAfterNonExpEdit.includes("testcord_badges"), true);
-        assert.equal(enabledAfterNonExpEdit.includes("testcord_cosmetics"), true);
-        assert.equal(enabledAfterNonExpEdit.includes("testcord_themes"), false);
+        assert.equal(migrated.includes("testcord_badges"), true);
+        assert.equal(migrated.includes("testcord_cosmetics"), true);
+        assert.equal(migrated.includes("testcord_themes"), false);
+
+        const explicitlyHidden = resolveVisibleTestcordTabs(
+            allTabKeys,
+            ["testcord_main", "testcord_plugins"],
+            new Set(allTabKeys)
+        );
+        assert.equal(explicitlyHidden.includes("testcord_badges"), false);
+        assert.equal(explicitlyHidden.includes("testcord_cosmetics"), false);
     });
 });

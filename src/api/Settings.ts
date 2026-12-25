@@ -114,7 +114,6 @@ export interface Settings {
     hideThemeMarketplace?: boolean;
     hideSnippetMarketplace?: boolean;
     useTestcordIcon: boolean;
-    enableExperimentalTestcordApi: boolean;
     experimentalDataStoreExport: boolean;
     separateSettingsByClient: boolean;
 }
@@ -170,7 +169,6 @@ const DefaultSettings: Settings = {
     },
 
     ignoreResetWarning: false,
-    enableExperimentalTestcordApi: false,
     experimentalDataStoreExport: false,
     separateSettingsByClient: false,
 };

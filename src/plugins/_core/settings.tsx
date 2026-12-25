@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { definePluginSettings, Settings, useSettings } from "@api/Settings";
+import { definePluginSettings, useSettings } from "@api/Settings";
 import { Heading } from "@components/Heading";
 import { BackupRestoreIcon, BookmarkIcon, CloudIcon, InfoIcon, LogIcon, PaintbrushIcon, PatchHelperIcon, PencilSparkleIcon, PluginsIcon, SafetyIcon, ShieldIcon, TestCordIcon, UpdaterIcon } from "@components/Icons";
 import { Paragraph } from "@components/Paragraph";
@@ -28,10 +28,10 @@ import { gitHashShort } from "@shared/vencordUserAgent";
 import { Devs } from "@utils/constants";
 import { isTruthy } from "@utils/guards";
 import { Margins } from "@utils/margins";
-import { isExperimentalApiTabKey, resolveVisibleTestcordTabs, TESTCORD_MAIN_ENTRY_KEY } from "@utils/testcordTabVisibility";
+import { resolveVisibleTestcordTabs, TESTCORD_MAIN_ENTRY_KEY } from "@utils/testcordTabVisibility";
 import definePlugin, { IconProps, OptionType } from "@utils/types";
 import { waitFor } from "@webpack";
-import { React, Toasts, useEffect, useState } from "@webpack/common";
+import { React, Toasts, useState } from "@webpack/common";
 import type { ComponentType, PropsWithChildren, ReactNode } from "react";
 
 const enum LayoutType {
@@ -116,12 +116,11 @@ interface SettingsLayoutBuilder {
 // or sidebar sync) runs first, otherwise the editor row and the live sidebar
 // disagree about a tab's visibility. "Newness" is recorded only at save time
 // (see markKnownTestcordTabs in saveVisibleTabs), never here.
-function readVisibleTestcordTabs(validKeys: string[], enableExperimentalApi = Boolean(Settings.enableExperimentalTestcordApi)) {
+function readVisibleTestcordTabs(validKeys: string[]) {
     return resolveVisibleTestcordTabs(
         validKeys,
         settings.store.visibleSettingsTabs,
-        readKnownTestcordTabs(),
-        enableExperimentalApi
+        readKnownTestcordTabs()
     );
 }
 
@@ -271,35 +270,21 @@ function syncVisibleTestcordSidebarTabs(tabs: TestcordTabDescriptor[], visibleKe
 }
 
 function TestcordTabsEditor({ tabs }: { tabs: TestcordTabDescriptor[]; }) {
-    const { enableExperimentalTestcordApi } = useSettings(["enableExperimentalTestcordApi"]);
-    const availableTabs = enableExperimentalTestcordApi
-        ? tabs
-        : tabs.filter(tab => !isExperimentalApiTabKey(tab.key));
-    const validKeys = availableTabs.map(tab => tab.key);
+    const validKeys = tabs.map(tab => tab.key);
     const [isEditing, setIsEditing] = useState(false);
-    const [visibleKeys, setVisibleKeys] = useState(() => readVisibleTestcordTabs(validKeys, enableExperimentalTestcordApi));
+    const [visibleKeys, setVisibleKeys] = useState(() => readVisibleTestcordTabs(validKeys));
     const [orderedKeys, setOrderedKeys] = useState(() => readTestcordTabOrder(validKeys));
     const [pinnedKeys, setPinnedKeys] = useState(() => readPinnedTestcordTabs(validKeys));
     const [draggingKey, setDraggingKey] = useState<string | null>(null);
     const [dragOverKey, setDragOverKey] = useState<string | null>(null);
     const [suppressNextClick, setSuppressNextClick] = useState(false);
 
-    useEffect(() => {
-        const nextVisible = readVisibleTestcordTabs(validKeys, enableExperimentalTestcordApi);
-        const nextOrdered = readTestcordTabOrder(validKeys);
-        const nextPinned = readPinnedTestcordTabs(validKeys);
-        setVisibleKeys(nextVisible);
-        setOrderedKeys(nextOrdered);
-        setPinnedKeys(nextPinned);
-        syncVisibleTestcordSidebarTabs(tabs, nextVisible, nextOrdered, nextPinned);
-    }, [enableExperimentalTestcordApi]);
-
     const visibleKeySet = new Set(visibleKeys);
     const pinnedKeySet = new Set(pinnedKeys);
-    const editableKeys = availableTabs.filter(tab => !tab.locked).map(tab => tab.key);
+    const editableKeys = tabs.filter(tab => !tab.locked).map(tab => tab.key);
     const areAllEditableTabsVisible = editableKeys.every(key => visibleKeySet.has(key));
-    const hiddenCount = availableTabs.length - visibleKeySet.size;
-    const orderedTabs = orderTestcordTabs(availableTabs, orderedKeys, pinnedKeys);
+    const hiddenCount = tabs.length - visibleKeySet.size;
+    const orderedTabs = orderTestcordTabs(tabs, orderedKeys, pinnedKeys);
     const previewTabs = orderedTabs.filter(tab => visibleKeySet.has(tab.key));
 
     function sync(nextVisibleKeys = visibleKeys, nextOrderedKeys = orderedKeys, nextPinnedKeys = pinnedKeys) {
@@ -313,19 +298,13 @@ function TestcordTabsEditor({ tabs }: { tabs: TestcordTabDescriptor[]; }) {
             : [TESTCORD_MAIN_ENTRY_KEY, ...nextKeys];
 
         // Every tab currently valid has now been presented to the user and had a
-        // chance to be toggled, so mark them all known. Disabled experimental
-        // tabs are excluded from validKeys so toggling them on later reveals them.
+        // chance to be toggled, so mark them all known. This is what keeps a
+        // just-hidden tab hidden on the next (pure) read, while any tab
+        // registered AFTER this save is still "new" and defaults to visible.
         markKnownTestcordTabs(validKeys);
 
-        // Preserve any stored experimental tab visibility while experimental mode is off
-        // so editing unrelated tabs doesn't silently hide experimental tabs on re-enable.
-        const storedExperimentalKeys = !enableExperimentalTestcordApi && Array.isArray(settings.store.visibleSettingsTabs)
-            ? settings.store.visibleSettingsTabs.filter((k): k is string => typeof k === "string" && isExperimentalApiTabKey(k))
-            : [];
-        const persistedKeys = [...nextVisibleKeys, ...storedExperimentalKeys.filter(k => !nextVisibleKeys.includes(k))];
-
         setVisibleKeys(nextVisibleKeys);
-        writeVisibleTestcordTabs(persistedKeys);
+        writeVisibleTestcordTabs(nextVisibleKeys);
         sync(nextVisibleKeys);
 
         if (undoMessage) {
@@ -728,7 +707,7 @@ export default definePlugin({
                     type: LayoutTypes.CUSTOM,
                     key: key + "_custom",
                     Component: Component,
-                    useSearchTerms: () => (isExperimentalApiTabKey(key) && !Settings.enableExperimentalTestcordApi ? [] : [title])
+                    useSearchTerms: () => [title]
                 }]
             }]
         };
@@ -856,16 +835,6 @@ export default definePlugin({
                 panelTitle: "Testcord Settings",
                 Component: () => {
                     const { inlineCategories } = settings.use(["inlineCategories"]);
-                    const { enableExperimentalTestcordApi } = useSettings(["enableExperimentalTestcordApi"]);
-
-                    useEffect(() => {
-                        if (!inlineCategories) return;
-                        const descriptors = getTestcordTabDescriptors(testcordEntries);
-                        syncVisibleTestcordSidebarTabs(
-                            descriptors,
-                            readVisibleTestcordTabs(descriptors.map(d => d.key), enableExperimentalTestcordApi)
-                        );
-                    }, [inlineCategories, enableExperimentalTestcordApi]);
 
                     if (!inlineCategories) {
                         return <>
@@ -876,10 +845,6 @@ export default definePlugin({
                         </>;
                     }
 
-                    const visibleInlineCategories = enableExperimentalTestcordApi
-                        ? orderedCategories
-                        : orderedCategories.filter(({ key }) => !isExperimentalApiTabKey(key));
-
                     return <>
                         <VencordTab />
                         <Heading className={Margins.top20}>Settings Categories</Heading>
@@ -888,7 +853,7 @@ export default definePlugin({
                             or turn off "Inline categories" in the Settings plugin to show them as
                             separate sidebar tabs instead.
                         </Paragraph>
-                        {visibleInlineCategories.map(({ key, title, Icon, Component }) => (
+                        {orderedCategories.map(({ key, title, Icon, Component }) => (
                             <InlineSettingsCategory
                                 key={key}
                                 title={title}

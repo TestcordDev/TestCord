@@ -1004,7 +1004,7 @@ function SettingsAboutComponent() {
 
             <HeadingSecondary>Usage</HeadingSecondary>
             <Paragraph className={Margins.top8}>
-                Share directly without editing your bio by enabling <strong>Enable Experimental Testcord API Changes</strong> in the <strong>Testcord</strong> settings tab and publishing from <strong>Testcord Cosmetics</strong>.
+                Share directly without editing your bio by publishing from <strong>Testcord Cosmetics</strong> in Testcord settings.
             </Paragraph>
             <Paragraph className={Margins.top8}>
                 Or paste the copied 3y3 string into your Discord profile bio (User Settings &rarr; Profiles &rarr; About Me) as a fallback.

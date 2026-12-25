@@ -19,7 +19,7 @@
 // This plugin is a port from Alyxia's Vendetta plugin
 import "./styles.css";
 
-import { definePluginSettings, Settings, useSettings } from "@api/Settings";
+import { definePluginSettings, Settings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Divider } from "@components/Divider";
 import { Flex } from "@components/Flex";
@@ -119,7 +119,6 @@ function SettingsAboutComponentWrapper() {
 }
 
 function SettingsAboutComponent({ ownerId }: { ownerId: string; }) {
-    const { enableExperimentalTestcordApi } = useSettings(["enableExperimentalTestcordApi"]);
     const { testcordThemeColors } = settings.use(PALETTE_SETTINGS);
     const savedColors = parseLocalThemeColors(testcordThemeColors?.[ownerId]);
     const existingColors = savedColors ?? decode3y3ThemeColors(UserProfileStore.getUserProfile(ownerId)?.bio) ?? [0, 0];
@@ -185,40 +184,32 @@ function SettingsAboutComponent({ ownerId }: { ownerId: string; }) {
                         Copy 3y3
                     </Button>
                 </Flex>
-                {enableExperimentalTestcordApi ? (
-                    <>
-                        <Paragraph className={Margins.top8}>
-                            Use these colors in Testcord Cosmetics without editing your Discord bio. Nothing is published until you click Share Cosmetics there.
-                        </Paragraph>
-                        <Flex gap="1em" className={Margins.top8}>
-                            <Button
-                                variant="secondary"
-                                disabled={isCurrentPalette}
-                                onClick={() => {
-                                    settings.store.testcordThemeColors = { ...settings.plain.testcordThemeColors, [ownerId]: [color1, color2] };
-                                }}
-                            >
-                                {isCurrentPalette ? "Saved for Testcord Cosmetics" : "Use in Testcord Cosmetics"}
-                            </Button>
-                            {savedColors && (
-                                <Button
-                                    variant="secondary"
-                                    onClick={() => {
-                                        const palettes = { ...settings.plain.testcordThemeColors };
-                                        delete palettes[ownerId];
-                                        settings.store.testcordThemeColors = palettes;
-                                    }}
-                                >
-                                    Clear local Testcord palette
-                                </Button>
-                            )}
-                        </Flex>
-                    </>
-                ) : (
-                    <Paragraph className={Margins.top8}>
-                        Enable Experimental Testcord API Changes in Testcord settings to share these colors without editing your bio.
-                    </Paragraph>
-                )}
+                <Paragraph className={Margins.top8}>
+                    Use these colors in Testcord Cosmetics without editing your Discord bio. Nothing is published until you click Share Cosmetics there.
+                </Paragraph>
+                <Flex gap="1em" className={Margins.top8}>
+                    <Button
+                        variant="secondary"
+                        disabled={isCurrentPalette}
+                        onClick={() => {
+                            settings.store.testcordThemeColors = { ...settings.plain.testcordThemeColors, [ownerId]: [color1, color2] };
+                        }}
+                    >
+                        {isCurrentPalette ? "Saved for Testcord Cosmetics" : "Use in Testcord Cosmetics"}
+                    </Button>
+                    {savedColors && (
+                        <Button
+                            variant="secondary"
+                            onClick={() => {
+                                const palettes = { ...settings.plain.testcordThemeColors };
+                                delete palettes[ownerId];
+                                settings.store.testcordThemeColors = palettes;
+                            }}
+                        >
+                            Clear local Testcord palette
+                        </Button>
+                    )}
+                </Flex>
                 <Divider
                     className={classes(Margins.top8, Margins.bottom8)}
                 />
