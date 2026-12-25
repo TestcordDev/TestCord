@@ -505,7 +505,7 @@ export default definePlugin({
             find: '"BadgeDirectoryPanel"',
             replacement: [
                 {
-                    match: /(\i\.\i\.getBadges\((\i)\))(?=:\[\],\[\2\]\))/g,
+                    match: /(\i\.\i\.getBadges\((\i)\))(?=(?:,\2\))?:\[\],\[\2\]\))/g,
                     replace: "$self.getCombinedDirectoryBadges($1,$2)"
                 },
                 {

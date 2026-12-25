@@ -345,6 +345,13 @@ test("the live profile and directory patches wrap full badge arrays and intercep
     assert.doesNotMatch(changed, /\$[1-9]/);
     assert.match(changed, /openBadgeEditorChooser\(\(\)=>\{/);
     assert.match(changed, /setState\(\{isOpen:!0\}\)/);
+    const wrappedByEquiTweaks = directory.replace(/(\(\)=>null!=([A-Za-z_$][\w$]*)\?)(j\.Ay\.getBadges\(\2\))(?=:\[\],\[\2\]\))/g, "$1$et.filterBadges($3,$2)");
+    assert.equal([...wrappedByEquiTweaks.matchAll(replacements[0].pattern)].length, 2);
+    assert.equal(
+        wrappedByEquiTweaks.replace(replacements[0].pattern, replacements[0].replacement),
+        directory.replace(replacements[0].pattern, replacements[0].replacement)
+            .replace(/(\(\)=>null!=([A-Za-z_$][\w$]*)\?)(\$self\.getCombinedDirectoryBadges\(j\.Ay\.getBadges\(\2\),\2\))(?=:\[\],\[\2\]\))/g, "$1$et.filterBadges($3,$2)")
+    );
 });
 
 test("badge refresh sits next to Close and uses the displayed user even when no badge is selected", () => {
