@@ -8,7 +8,7 @@ import "./styles.css";
 
 import { BadgePosition, ProfileBadge } from "@api/Badges";
 import { Button } from "@components/Button";
-import { BadgeContextMenu } from "@plugins/_api/badges";
+import { BadgeContextMenu, invalidateBadgeViews } from "@plugins/_api/badges";
 import { Devs, EquicordDevs } from "@utils/constants";
 import { openInviteModal } from "@utils/discord";
 import { runAfterFirstRender } from "@utils/startup";
@@ -36,6 +36,12 @@ const openBadgeContextMenu: NonNullable<ProfileBadge["onContextMenu"]> = (event,
 let cachedVersion = -1;
 const userBadgeCache = new Map<string, ProfileBadge[] | undefined>();
 
+async function syncGlobalBadges() {
+    const prevVersion = globalBadgesVersion;
+    await loadBadges();
+    if (globalBadgesVersion !== prevVersion) invalidateBadgeViews();
+}
+
 export default definePlugin({
     id: "GlobalBadges",
     name: "GlobalBadges",
@@ -58,10 +64,10 @@ export default definePlugin({
         cancelInitialLoad?.();
         cancelInitialLoad = runAfterFirstRender(() => {
             cancelInitialLoad = null;
-            void loadBadges();
+            void syncGlobalBadges();
         }, { delayMs: 400, fallbackMs: 12_000 });
         clearInterval(intervalId);
-        intervalId = setInterval(loadBadges, 1000 * 60 * 30);
+        intervalId = setInterval(() => void syncGlobalBadges(), 1000 * 60 * 30);
     },
     stop() {
         cancelInitialLoad?.();
@@ -73,7 +79,7 @@ export default definePlugin({
     },
     toolboxActions: {
         async "Refetch Global Badges"() {
-            await loadBadges();
+            await syncGlobalBadges();
             showToast({ text: "Successfully refetched global badges!", variant: "success" });
         }
     },

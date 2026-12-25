@@ -211,6 +211,10 @@ function updateBadgeLayoutViews() {
 
 const EMPTY_BADGES: ProfileBadge[] = [];
 
+export function invalidateBadgeViews() {
+    updateBadgeLayoutViews();
+}
+
 // Other users' shared badge cosmetics are opt-in.
 function globalSpoofsVisible(userId: string): boolean {
     if (userId === UserStore.getCurrentUser()?.id) return true;
@@ -296,7 +300,7 @@ let directoryState = {} as {
 async function loadBadges(url: string, noCache = false) {
     const init = {} as RequestInit;
     if (noCache) init.cache = "no-cache";
-    return await fetch(url, init).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+    return await fetch(url, init).then(r => r.ok ? r.json() : null).catch(() => null);
 }
 
 async function loadAllBadges(noCache = false) {
@@ -307,14 +311,19 @@ async function loadAllBadges(noCache = false) {
 
     const results = await Promise.allSettled(urls.map(({ loader }) => loader()));
     const logger = new Logger("BadgeAPI#loadAllBadges");
+    let staticUpdated = false;
 
     results.forEach((result, index) => {
         const { key } = urls[index];
         if (result.status === "fulfilled") {
-            if (key === "vencord") {
-                DonorBadges = result.value;
-            } else if (key === "equicord") {
-                EquicordDonorBadges = result.value;
+            if (result.value && typeof result.value === "object") {
+                if (key === "vencord") {
+                    DonorBadges = result.value;
+                    staticUpdated = true;
+                } else if (key === "equicord") {
+                    EquicordDonorBadges = result.value;
+                    staticUpdated = true;
+                }
             }
         } else {
             logger.error(`Failed to fetch ${key} badges:`, result.reason);
@@ -322,7 +331,11 @@ async function loadAllBadges(noCache = false) {
     });
 
     // Matches upstream's cache invalidation: catalog data may have changed.
-    DirectoryBadges = {};
+    if (staticUpdated) {
+        updateBadgeLayoutViews();
+    } else {
+        DirectoryBadges = {};
+    }
 
     const selfId = getLayoutOwnerId() || UserStore.getCurrentUser()?.id;
     if (noCache) {
