@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { TestCordIcon } from "@components/TestCordLogo";
 import { Logger } from "@utils/Logger";
 import { getTestcordModifiedDetails, isTestcordModified, ModifiedVencordPluginIconUrl, TestcordPluginIconUrl } from "@utils/testcordIcons";
 import { Plugin } from "@utils/types";
@@ -154,17 +153,13 @@ function getPluginRowClass(): any {
                         className={AutocompleteClasses.autocompleteRowIcon}
                         style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 24, height: 24 }}
                     >
-                        {provider === "Testcord" ? (
-                            <TestCordIcon size={18} />
-                        ) : (
-                            <img
-                                src={iconUrl}
-                                width={18}
-                                height={18}
-                                style={{ objectFit: "contain" }}
-                                alt={provider}
-                            />
-                        )}
+                        <img
+                            src={iconUrl}
+                            width={18}
+                            height={18}
+                            style={{ objectFit: "contain" }}
+                            alt={provider}
+                        />
                     </div>
                     <div className={AutocompleteClasses.autocompleteRowContentPrimary}>
                         <div className={AutocompleteClasses.autocompleteRowHeading}>

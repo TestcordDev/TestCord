@@ -373,6 +373,7 @@ if (omitSourceMaps) {
 const desktopStaticAssets = [
     "browser/TestCordLogo.png",
     "browser/icon.png",
+    "browser/Testcord_PluginIcon.png",
     "browser/donate.webp",
     "browser/TestcordArtist.png",
     "browser/Modified_Vencord_PluginIcon.png",

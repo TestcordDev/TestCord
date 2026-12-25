@@ -13,8 +13,8 @@ function toPngDataUrl(mod: unknown): string {
 }
 
 export const TestcordPluginIconUrl = (IS_WEB || IS_EXTENSION || IS_USERSCRIPT)
-    ? toPngDataUrl(require("file://../../browser/icon.png?base64"))
-    : "vencord:///assets/icon.png";
+    ? toPngDataUrl(require("file://../../browser/Testcord_PluginIcon.png?base64"))
+    : "vencord:///assets/Testcord_PluginIcon.png?v=2";
 export const ModifiedVencordPluginIconUrl = (IS_WEB || IS_EXTENSION || IS_USERSCRIPT)
     ? toPngDataUrl(require("file://../../browser/Modified_Vencord_PluginIcon.png?base64"))
     : "vencord:///assets/Modified_Vencord_PluginIcon.png";
