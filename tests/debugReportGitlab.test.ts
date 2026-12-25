@@ -32,7 +32,7 @@ const { buildIssueUrl, generateGitHubIssueBody } = loadModule<typeof import("../
     IS_DISCORD_DESKTOP: false,
     IS_STANDALONE: false,
     IS_WEB: true,
-    VERSION: "2.3.6.1",
+    VERSION: "2.3.7",
     BUILD_TIMESTAMP: 1794580553333,
     window: { GLOBAL_ENV: { RELEASE_CHANNEL: "stable" } }
 });

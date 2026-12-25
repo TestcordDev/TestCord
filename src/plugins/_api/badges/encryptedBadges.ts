@@ -153,7 +153,7 @@ async function performHandshake(bypassCircuitBackoff = false): Promise<ActiveBad
 
     const serverPubKey = getServerPublicKeyBytes();
     const attestationKey = getAttestationKeyBytes();
-    const clientVersion = typeof VERSION === "string" ? VERSION : "2.3.6.1";
+    const clientVersion = typeof VERSION === "string" ? VERSION : "2.3.7";
     const buildHash = gitHashShort || "unknown";
     const platform = IS_WEB ? "web" : "desktop";
 

@@ -37,7 +37,7 @@ function loadEncrypted(badgeCrypto: Record<string, unknown>, fetch: unknown) {
                 getVerifiedUserBadgeAuth: () => undefined
             }
         },
-        { AbortController, VERSION: "2.3.6.1", IS_WEB: false, setTimeout, clearTimeout, fetch }
+        { AbortController, VERSION: "2.3.7", IS_WEB: false, setTimeout, clearTimeout, fetch }
     );
 }
 
