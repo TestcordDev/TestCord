@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { Settings } from "@api/Settings";
+import { Settings, useSettings } from "@api/Settings";
 import { BaseText } from "@components/BaseText";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
@@ -15,15 +15,22 @@ import {
 } from "@components/Icons";
 import { Switch } from "@components/Switch";
 import { iconsModule } from "@equicordplugins/_core/concatenatedModules";
+import { getTestcordIconColor } from "@testcordplugins/TestcordHelper/iconColors";
 import { SYM_LAZY_CACHED } from "@utils/lazy";
-import { filters, find } from "@webpack";
+import { classes } from "@utils/misc";
+import type { User } from "@vencord/discord-types";
+import { filters, find, findByCodeLazy, findComponentByCodeLazy } from "@webpack";
 import {
     Alerts,
+    Avatar,
     ChannelStore,
+    IconUtils,
     openModalLazy,
     React,
     RTCConnectionStore,
+    ThemeStore,
     useEffect,
+    useMemo,
     useReducer,
     useRef,
     UserProfileStore,
@@ -31,6 +38,60 @@ import {
     useState,
     useStateFromStores,
 } from "@webpack/common";
+import type { ComponentProps, ComponentType, CSSProperties } from "react";
+
+interface DiscordNameplateData {
+    skuId: string;
+    src: string;
+    imgAlt?: string;
+    palette?: {
+        darkBackground: string;
+        lightBackground: string;
+        name: string;
+    };
+}
+
+type AvatarWithDecorationProps = ComponentProps<typeof Avatar> & {
+    avatarDecoration?: string;
+};
+
+const AvatarWithDecoration = Avatar as ComponentType<AvatarWithDecorationProps>;
+const DiscordNameplate = findComponentByCodeLazy("MINI_PREVIEW", "useReducedMotion", "maskImage") as ComponentType<{
+    nameplate: DiscordNameplateData | null;
+    hovered?: boolean;
+    selected?: boolean;
+    placement?: string;
+}>;
+const toNameplate = findByCodeLazy("skuId:", "imgAlt:", "palette:") as (raw: unknown) => DiscordNameplateData | null;
+const useNameplateVars = findByCodeLazy("--custom-nameplate-neutral-hovered") as (nameplate: DiscordNameplateData | null) => Record<string, string>;
+const useAvatarWithDecoration = findByCodeLazy("avatarOverride:", "avatarDecorationOverride:", "avatarPlaceholderSrc:") as (opts: {
+    userId?: string;
+    size: string;
+    animateOnHover?: boolean;
+}) => {
+    avatarSrc?: string;
+    avatarDecorationSrc?: string;
+};
+const UserNameWithEffects = findComponentByCodeLazy('location:"UserNameWithEffects"') as ComponentType<{
+    userName: string;
+    displayNameStyles: unknown;
+    effectDisplayType?: number;
+    loop?: boolean;
+    inProfile?: boolean;
+}>;
+const ICON_COLOR_SETTINGS_KEYS = ["plugins.TestcordHelper.userAreaButtonIconColor"] as const;
+
+function getSidebarThemeClasses(theme?: string): string {
+    const panels = document.querySelector<HTMLElement>(S.panelsContainer);
+    const themed = panels?.closest<HTMLElement>('[class*="theme-"]');
+    if (themed) {
+        const matched = Array.from(themed.classList).filter(c => c.startsWith("theme-") || c.startsWith("images-"));
+        if (matched.length > 0) return matched.join(" ");
+    }
+    if (theme === "light") return "theme-light images-light";
+    if (theme) return `theme-dark theme-${theme} images-dark`;
+    return "theme-dark images-dark";
+}
 
 function PhoneHangUpIconFallback({ width = 16, height = 16, ...props }: any) {
     return (
@@ -88,6 +149,7 @@ const PhoneHangUpIcon = getDiscordIcon(["PhoneHangUpIcon", "PhoneIcon", "Disconn
 
 import { ActivityIcon, ActivityInfo, PresenceStore } from "../activityBanner";
 import { AUDIO_BUTTON_PAIRS, BtnItem, getBtnItems, NATIVE_BUTTON_LABELS, S } from "../buttonDetection";
+import { applyColorAlpha } from "../colorPicker";
 import {
     ChevronDownIcon,
     CodeIcon,
@@ -282,6 +344,12 @@ export function UserAreaReorderTab({
         }
     };
 
+    const currentTheme = useStateFromStores([ThemeStore], () => ThemeStore?.theme);
+    const sidebarThemeClasses = getSidebarThemeClasses(currentTheme);
+    const panelBg = pluginSettings?.panelBackgroundColor
+        ? applyColorAlpha(pluginSettings.panelBackgroundColor, 100 - (pluginSettings.panelBackgroundOpacity ?? 100))
+        : "var(--background-gradient-highest, var(--background-base-low))";
+
     return (
         <Flex gap={16} style={{ width: "100%" }}>
             {/* ─── LEFT SIDE: LIVE PREVIEW ────────────────────────────────────────── */}
@@ -297,10 +365,10 @@ export function UserAreaReorderTab({
                 <SectionHeading>User Area Preview</SectionHeading>
 
                 <div
-                    className="panels__5e434 vc-user-area-preview-panel"
+                    className={classes("vc-user-area-preview-panel", sidebarThemeClasses)}
                     style={{
                         width: "270px",
-                        backgroundColor: "var(--background-secondary-alt, #111214)",
+                        background: panelBg,
                         border: "1px solid var(--border-subtle, rgba(255, 255, 255, 0.08))",
                         borderRadius: "8px",
                         display: "flex",
@@ -628,7 +696,7 @@ function LivePreviewBlock({
     pluginSettings?: any;
     isLast?: boolean;
 }) {
-    const borderBottom = isLast ? "none" : "1px solid var(--border - subtle, rgba(255, 255, 255, 0.06))";
+    const borderBottom = isLast ? "none" : "1px solid var(--border-subtle, rgba(255, 255, 255, 0.06))";
 
     let content: React.ReactNode = null;
     switch (item.type) {
@@ -660,7 +728,7 @@ function LiveActivityBannerPreview() {
         <div
             className="activityPanel__37e49 vc-actbanner-preview"
             style={{
-                backgroundColor: "var(--background-secondary-alt, #1e1f22)",
+                backgroundColor: "transparent",
                 padding: "8px 12px",
                 display: "flex",
                 alignItems: "center",
@@ -692,7 +760,7 @@ function LiveActivityBannerPreview() {
                 <div style={{ minWidth: 0, flex: 1 }}>
                     <ActivityInfo
                         defaultTitle={
-                            <span style={{ fontSize: "14px", fontWeight: 700, color: "var(--header-primary, #fff)" }}>
+                            <span style={{ fontSize: "14px", fontWeight: 700, color: "var(--text-strong, var(--header-primary, #fff))" }}>
                                 Visual Studio Code
                             </span>
                         }
@@ -707,7 +775,7 @@ function LiveActivityBannerPreview() {
 
             <div
                 style={{
-                    color: "var(--interactive-normal, #b5bac1)",
+                    color: "var(--interactive-icon-default, var(--interactive-normal, #b5bac1))",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -730,7 +798,7 @@ function IdleMusicControlsPreview() {
         <div
             className="vc-panel-layout-music-controls vc-music-controls-idle"
             style={{
-                backgroundColor: "var(--background-secondary-alt, #1e1f22)",
+                backgroundColor: "transparent",
                 padding: "8px 12px",
                 display: "flex",
                 alignItems: "center",
@@ -746,18 +814,18 @@ function IdleMusicControlsPreview() {
                         width: "36px",
                         height: "36px",
                         borderRadius: "6px",
-                        backgroundColor: "var(--background-modifier-hover, rgba(255, 255, 255, 0.08))",
+                        backgroundColor: "var(--background-mod-normal, var(--background-modifier-hover, rgba(255, 255, 255, 0.08)))",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
-                        color: "var(--interactive-normal, #b5bac1)",
+                        color: "var(--interactive-icon-default, var(--interactive-normal, #b5bac1))",
                         flexShrink: 0,
                     }}
                 >
                     <MusicNoteIcon size={18} />
                 </div>
                 <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--header-primary, #fff)", lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--text-strong, var(--header-primary, #fff))", lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                         Music Controls
                     </div>
                     <div style={{ fontSize: "11px", color: "var(--text-muted, #949ba4)", lineHeight: 1.2, marginTop: "2px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -766,7 +834,7 @@ function IdleMusicControlsPreview() {
                 </div>
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--interactive-normal, #b5bac1)" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--interactive-icon-default, var(--interactive-normal, #b5bac1))" }}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M8 5v14l11-7z" />
                 </svg>
@@ -818,7 +886,7 @@ function LiveModuleBlock({ item }: { item: UserAreaReorderItem; }) {
             className="vc-panel-module-item"
             data-module-id={moduleId}
             style={{
-                backgroundColor: "var(--background-secondary-alt, #1e1f22)",
+                backgroundColor: "transparent",
                 padding: "8px 12px",
                 display: "flex",
                 alignItems: "center",
@@ -826,7 +894,7 @@ function LiveModuleBlock({ item }: { item: UserAreaReorderItem; }) {
             }}
         >
             <CodeIcon size={14} style={{ color: "var(--brand-experiment, #5865f2)" }} />
-            <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--header-primary, #f2f3f5)" }}>
+            <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-strong, var(--header-primary, #f2f3f5))" }}>
                 {item.name}
             </span>
         </div>
@@ -836,9 +904,13 @@ function LiveModuleBlock({ item }: { item: UserAreaReorderItem; }) {
 interface PreviewButtonConfig {
     order?: number;
     hidden?: boolean;
+    radius?: number;
     radiusOff?: number;
+    colorfulActiveButton?: boolean;
     colorfulInActiveButton?: boolean;
+    color?: string;
     colorOff?: string;
+    opacity?: number;
     opacityOff?: number;
 }
 
@@ -850,6 +922,12 @@ interface AccountPreviewSettings {
     buttonStyle?: string;
     buttonGap?: number;
     buttonContainerSize?: number;
+    iconSize?: number;
+    panelOpacity?: number;
+    panelBackgroundColor?: string;
+    panelBackgroundOpacity?: number;
+    forceNativeButtonColor?: boolean;
+    fixProfileNameplate?: boolean;
     buttonConfigs?: Record<string, PreviewButtonConfig>;
     showDrawerLabel?: boolean;
     drawerLabelText?: string;
@@ -904,264 +982,198 @@ function PreviewButtonIcon({ button, settings }: { button: BtnItem; settings?: A
     );
 }
 
-function ActionButtonsRow({ buttons, layout, configs, pluginSettings }: {
+function getPreviewButtonBoxStyle(
+    btn: BtnItem,
+    cfg: PreviewButtonConfig | undefined,
+    pluginSettings: AccountPreviewSettings | undefined,
+    hasNameplate: boolean
+): CSSProperties {
+    const btnStyle = pluginSettings?.buttonStyle || "default";
+    const mutedBg = btn.isPlateMuted && hasNameplate
+        ? "var(--custom-nameplate-neutral, rgba(0, 0, 0, 0.22))"
+        : btn.isRedGlow && !hasNameplate
+            ? "var(--opacity-red-12)"
+            : "transparent";
+
+    let style: CSSProperties;
+    switch (btnStyle) {
+        case "filled":
+            style = {
+                backgroundColor: "var(--background-modifier-hover, var(--background-mod-normal))",
+                border: "none",
+                borderRadius: "8px",
+            };
+            break;
+        case "outlined":
+            style = {
+                backgroundColor: mutedBg,
+                border: "1.5px solid var(--background-modifier-accent, var(--border-muted))",
+                borderRadius: "8px",
+            };
+            break;
+        case "outlineold":
+            style = {
+                backgroundColor: mutedBg,
+                border: "1.5px solid var(--background-modifier-accent)",
+                borderRadius: "8px",
+            };
+            break;
+        case "pill":
+            style = {
+                backgroundColor: "var(--background-modifier-hover, var(--background-mod-normal))",
+                border: "none",
+                borderRadius: "20px",
+            };
+            break;
+        case "square":
+            style = {
+                backgroundColor: "var(--background-modifier-hover, var(--background-mod-normal))",
+                border: "none",
+                borderRadius: "2px",
+            };
+            break;
+        default:
+            style = {
+                backgroundColor: "transparent",
+                border: "none",
+                borderRadius: "8px",
+            };
+            break;
+    }
+
+    if (cfg?.colorfulInActiveButton && btn.isChecked === false) {
+        const baseColor = cfg.colorOff || "#000000";
+        const alpha = Math.round(((cfg.opacityOff ?? 22) / 100) * 255).toString(16).padStart(2, "0");
+        return {
+            backgroundColor: `${baseColor.slice(0, 7)}${alpha}`,
+            borderRadius: `${cfg.radiusOff ?? 10}px`,
+            border: "none",
+        };
+    }
+
+    if (cfg?.colorfulActiveButton && btn.isChecked !== false) {
+        const baseColor = cfg.color || "#5865f2";
+        const alpha = Math.round(((cfg.opacity ?? 100) / 100) * 255).toString(16).padStart(2, "0");
+        return {
+            backgroundColor: `${baseColor.slice(0, 7)}${alpha}`,
+            borderRadius: `${cfg.radius ?? 10}px`,
+            border: "none",
+        };
+    }
+
+    return style;
+}
+
+function getPreviewButtonClassName(btn: BtnItem, pluginSettings?: AccountPreviewSettings): string {
+    return classes(
+        btn.isPluginButton && "vc-plugin-icon-button",
+        (btn.hasIconColorFix || (!btn.isPluginButton && pluginSettings?.forceNativeButtonColor)) && "icon-color-fix"
+    );
+}
+
+function getRealPanelInnerWidth(): number {
+    const acct = document.querySelector<HTMLElement>(S.panelContainer);
+    if (acct && acct.clientWidth > 0) {
+        const cs = window.getComputedStyle(acct);
+        const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+        return Math.max(200, acct.clientWidth - pad);
+    }
+    return 296;
+}
+
+function ActionButtonsRow({ buttons, layout, configs, pluginSettings, hasNameplate, userAreaIconColor }: {
     buttons: BtnItem[];
     layout: string;
     configs: Record<string, PreviewButtonConfig>;
     pluginSettings?: AccountPreviewSettings;
+    hasNameplate: boolean;
+    userAreaIconColor?: string;
 }) {
     if (buttons.length === 0) return null;
 
-    const btnStyle = pluginSettings?.buttonStyle || "filled";
     const gap = pluginSettings?.buttonGap ?? 4;
-    const size = Math.min(32, Math.max(24, pluginSettings?.buttonContainerSize ?? 28));
-
-    const getBtnShapeStyle = (cfg?: PreviewButtonConfig): React.CSSProperties => {
-        let radius = "6px";
-        switch (btnStyle) {
-            case "filled":
-                radius = cfg?.radiusOff != null ? `${cfg.radiusOff}px` : "6px";
-                break;
-            case "outlined":
-                return {
-                    border: "1px solid var(--border-subtle, rgba(255, 255, 255, 0.15))",
-                    borderRadius: cfg?.radiusOff != null ? `${cfg.radiusOff}px` : "6px",
-                };
-            case "pill":
-                radius = "14px";
-                break;
-            case "square":
-                radius = "2px";
-                break;
-            default:
-                radius = "6px";
-                break;
-        }
-
-        let bg = "var(--custom-nameplate-neutral, var(--background-modifier-hover, rgba(255, 255, 255, 0.08)))";
-        if (cfg?.colorfulInActiveButton && cfg?.colorOff) {
-            const alpha = Math.round(((cfg.opacityOff ?? 22) / 100) * 255).toString(16).padStart(2, "0");
-            bg = `${cfg.colorOff.slice(0, 7)}${alpha}`;
-        }
-
-        return { backgroundColor: bg, borderRadius: radius };
-    };
+    const rawSize = pluginSettings?.buttonContainerSize ?? 32;
+    const size = Math.min(32, Math.max(24, rawSize));
+    const opacity = (pluginSettings?.panelOpacity ?? 100) / 100;
 
     const isGrid2 = layout === "split_grid2" || layout === "grid2";
     const isGrid3 = layout === "split_grid3" || layout === "grid3";
     const isGrid4 = layout === "split_grid4";
+    const isGrid = isGrid2 || isGrid3 || isGrid4;
 
-    let flexItemStyle: React.CSSProperties = { flex: `1 1 ${size}px`, minWidth: `${size}px`, height: `${size}px` };
-    if (isGrid2) flexItemStyle = { flex: `0 0 calc(50% - (${gap}px / 2))`, height: `${size}px` };
-    else if (isGrid3) flexItemStyle = { flex: `0 0 calc(33.333% - (${gap}px * 2 / 3))`, height: `${size}px` };
-    else if (isGrid4) flexItemStyle = { flex: `0 0 calc(25% - (${gap}px * 3 / 4))`, height: `${size}px` };
+    const perRow = Math.max(1, Math.floor((getRealPanelInnerWidth() + gap) / (rawSize + gap)));
+    const singleRow = !isGrid && buttons.length <= perRow;
+
+    let flexItemStyle: CSSProperties;
+    if (isGrid2) flexItemStyle = { flex: `0 0 calc(50% - (${gap}px / 2))`, height: `${size}px`, minWidth: 0 };
+    else if (isGrid3) flexItemStyle = { flex: `0 0 calc(33.333% - (${gap}px * 2 / 3))`, height: `${size}px`, minWidth: 0 };
+    else if (isGrid4) flexItemStyle = { flex: `0 0 calc(25% - (${gap}px * 3 / 4))`, height: `${size}px`, minWidth: 0 };
+    else if (singleRow) flexItemStyle = { flex: "1 1 0px", height: `${size}px`, minWidth: 0 };
+    else flexItemStyle = { flex: `1 1 calc((100% - ${(perRow - 1) * gap}px) / ${perRow} - 0.5px)`, height: `${size}px`, minWidth: 0 };
 
     return (
         <div
             style={{
                 display: "flex",
-                flexWrap: "wrap",
+                flexWrap: singleRow ? "nowrap" : "wrap",
                 alignItems: "center",
                 gap: `${gap}px`,
-                padding: "6px 8px 4px 8px",
+                padding: "8px 8px 4px 8px",
                 width: "100%",
                 boxSizing: "border-box",
                 overflow: "hidden",
+                opacity,
             }}
         >
-            {buttons.map(btn => (
-                <div
-                    key={btn.id}
-                    title={btn.label}
-                    style={{
-                        height: `${size}px`,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        color: btn.id === "Game Activity" ? "var(--status-danger, #ed4245)" : "var(--interactive-normal, #b5bac1)",
-                        cursor: "pointer",
-                        ...flexItemStyle,
-                        minWidth: `${size}px`,
-                        ...getBtnShapeStyle(configs[btn.id]),
-                    }}
-                >
-                    <PreviewButtonIcon button={btn} settings={pluginSettings} />
-                </div>
-            ))}
+            {buttons.map(btn => {
+                const iconVarStyle: CSSProperties & { "--vc-plugin-icon-color"?: string; } = {
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "var(--interactive-icon-default, var(--interactive-text-default, #b5bac1))",
+                    cursor: "pointer",
+                    boxSizing: "border-box",
+                    ...flexItemStyle,
+                    ...getPreviewButtonBoxStyle(btn, configs[btn.id], pluginSettings, hasNameplate),
+                    ...(btn.isPluginButton && userAreaIconColor ? { "--vc-plugin-icon-color": userAreaIconColor } : {}),
+                };
+
+                return (
+                    <div
+                        key={btn.id}
+                        className={getPreviewButtonClassName(btn, pluginSettings)}
+                        title={btn.label}
+                        style={iconVarStyle}
+                    >
+                        <PreviewButtonIcon button={btn} settings={pluginSettings} />
+                    </div>
+                );
+            })}
         </div>
     );
 }
 
-function getActiveNameplate(user: any): { src?: string; video?: string; poster?: string; bg?: string; neutral?: string; neutralHovered?: string; } | null {
+function getFallbackCustomNameplateUrl(): string | null {
     try {
-        const realPanels = document.querySelectorAll(
-            `${S.panelsContainer}:not(.vc-panels-preview)`
-        );
-
+        const realPanels = document.querySelectorAll(`${S.panelsContainer}:not(.vc-panels-preview)`);
         for (const p of Array.from(realPanels)) {
-            const video = p.querySelector<HTMLVideoElement>(
-                `${S.nameplateContainer} video, ${S.nameplateWrapper} video, ${S.nameplateContainer} [class*=nameplate] video`
-            );
-            if (video?.poster || video?.currentSrc || video?.src) {
-                const parent = video.closest(`${S.nameplateContainer}, ${S.nameplateWrapper}`) || video.parentElement;
-                const computed = parent ? window.getComputedStyle(parent) : null;
-                return {
-                    video: video.currentSrc || video.src || undefined,
-                    poster: video.poster || undefined,
-                    neutral: computed?.getPropertyValue("--custom-nameplate-neutral").trim() || undefined,
-                    neutralHovered: computed?.getPropertyValue("--custom-nameplate-neutral-hovered").trim() || undefined,
-                };
-            }
-
-            const nameplateContainer = p.querySelector<HTMLElement>(`${S.nameplateContainer}, ${S.nameplateWrapper}, ${S.nameplateContainer} [class*=nameplate]`);
-            if (nameplateContainer) {
-                const computed = window.getComputedStyle(nameplateContainer);
-                const bg = computed.backgroundImage;
-                if (bg && bg !== "none") {
-                    return {
-                        bg,
-                        neutral: computed.getPropertyValue("--custom-nameplate-neutral").trim() || undefined,
-                        neutralHovered: computed.getPropertyValue("--custom-nameplate-neutral-hovered").trim() || undefined,
-                    };
-                }
-            }
-
-            const userArea = p.querySelector<HTMLElement>(`${S.nameplateContainer}, ${S.nameplateWrapper}`);
-            if (userArea) {
-                const computed = window.getComputedStyle(userArea);
-                const bg = computed.backgroundImage;
-                const neutral = computed.getPropertyValue("--custom-nameplate-neutral").trim();
-                if (bg && bg !== "none") {
-                    return {
-                        bg,
-                        neutral: neutral || undefined,
-                        neutralHovered: computed.getPropertyValue("--custom-nameplate-neutral-hovered").trim() || undefined,
-                    };
-                }
-            }
+            const customImg = p.querySelector<HTMLImageElement>(":scope > [class*=\"container_\"] img.custom-nameplate");
+            if (customImg?.src) return customImg.src;
         }
 
-        // Also check document-wide for any active user area nameplate video
-        const anyNameplateVideo = document.querySelector<HTMLVideoElement>(
-            `${S.nameplateContainer} video, ${S.nameplateWrapper} video, ${S.nameplateContainer} [class*=nameplate] video`
-        );
-        if (anyNameplateVideo?.poster || anyNameplateVideo?.currentSrc || anyNameplateVideo?.src) {
-            return {
-                video: anyNameplateVideo.currentSrc || anyNameplateVideo.src || undefined,
-                poster: anyNameplateVideo.poster || undefined,
-            };
-        }
-
-        if (user) {
-            const userAny = user as any;
-            const np = userAny.collectibles?.nameplate || userAny.nameplate;
-            const profile = UserProfileStore?.getUserProfile?.(user.id) as any;
-            const profNp = profile?.collectibles?.nameplate || profile?.nameplate;
-            const targetNp = np || profNp;
-
-            if (targetNp) {
-                if (targetNp.asset) {
-                    return { src: `https://cdn.discordapp.com/media/v1/collectibles-shop/${targetNp.asset}/static` };
-                }
-                if (targetNp.src) {
-                    return { src: targetNp.src };
-                }
-                if (typeof targetNp === "string") {
-                    return {
-                        src: targetNp.startsWith("http")
-                            ? targetNp
-                            : `https://cdn.discordapp.com/media/v1/collectibles-shop/${targetNp}/static`
-                    };
-                }
-            }
-        }
-
-        const plugins = (Settings?.plugins || {}) as any;
-        const fup = (plugins.fakeUserProfile || {}) as any;
-        if (fup.manualNameplateAsset) {
-            return { src: `https://cdn.discordapp.com/media/v1/collectibles-shop/${fup.manualNameplateAsset}/static` };
-        }
-        const fp = (plugins.FakeProfile || {}) as any;
-        if (fp.nameplateAsset) {
-            return { src: `https://cdn.discordapp.com/media/v1/collectibles-shop/${fp.nameplateAsset}/static` };
+        const plugins = Settings?.plugins as Record<string, Record<string, unknown> | undefined> | undefined;
+        const rawAsset = (plugins?.fakeUserProfile?.manualNameplateAsset ?? plugins?.FakeProfile?.nameplateAsset) as string | undefined;
+        if (typeof rawAsset === "string" && rawAsset.trim()) {
+            const trimmed = rawAsset.trim();
+            if (trimmed.startsWith("http")) return trimmed;
+            if (/^\d+$/.test(trimmed)) return `https://cdn.discordapp.com/media/v1/collectibles-shop/${trimmed}/static`;
+            return `https://cdn.discordapp.com/assets/collectibles/${trimmed.replace(/\/+$/, "")}/static.png`;
         }
     } catch { }
     return null;
 }
 
-function getActiveNameplateBackground(user: any): string | null {
-    try {
-        const realPanels = document.querySelectorAll(
-            `${S.panelsContainer}:not(.vc-panels-preview)`
-        );
-
-        const readBackground = (container: HTMLElement | null): string | null => {
-            if (!container) return null;
-
-            // Prefer the raw inline style Discord sets directly on the element.
-            if (container.style.background) return container.style.background;
-            if (container.style.backgroundImage) return container.style.backgroundImage;
-
-            // Fall back to the computed value in case it was set via a class instead.
-            const computed = window.getComputedStyle(container);
-            if (computed.backgroundImage && computed.backgroundImage !== "none") {
-                return computed.backgroundImage;
-            }
-            if (computed.backgroundColor && computed.backgroundColor !== "rgba(0, 0, 0, 0)" && computed.backgroundColor !== "transparent") {
-                return computed.backgroundColor;
-            }
-            return null;
-        };
-
-        for (const p of Array.from(realPanels)) {
-            const container = p.querySelector<HTMLElement>(S.nameplateWrapper);
-
-            const bg = readBackground(container);
-            if (bg) return bg;
-        }
-
-        // Document-wide fallback, mirroring getActiveNameplate's fallback search.
-        const anyContainer = document.querySelector<HTMLElement>(S.nameplateContainer);
-        const bg = readBackground(anyContainer);
-        if (bg) return bg;
-    } catch { }
-    return null;
-}
-
-function LiveAccountProfilePreview({ pluginSettings }: { pluginSettings?: AccountPreviewSettings; }) {
-    const user = useStateFromStores([UserStore], () => UserStore?.getCurrentUser?.());
-    const username = user?.username || "User";
-    const displayName = user?.globalName || username;
-    const avatarUrl = user?.getAvatarURL?.(null, 40) || "";
-    const hideLine = Boolean(pluginSettings?.hideLine);
-    const layout = pluginSettings?.userPanelLayout ?? "split_row";
-    const configs: Record<string, PreviewButtonConfig> = pluginSettings?.buttonConfigs ?? getPanelLayoutPlainSettings().buttonConfigs ?? {};
-    const { top, bottom } = getAccountPreviewButtons(layout, configs, pluginSettings);
-
-    const [nameplate, setNameplate] = useState(() => getActiveNameplate(user));
-    const [nameplateBackground, setNameplateBackground] = useState(() => getActiveNameplateBackground(user));
-
-    useEffect(() => {
-        const update = () => {
-            const np = getActiveNameplate(user);
-            if (np) setNameplate(np);
-            const npb = getActiveNameplateBackground(user);
-            if (npb) setNameplateBackground(npb);
-        };
-        update();
-        const t1 = setTimeout(update, 100);
-        const t2 = setTimeout(update, 400);
-        return () => {
-            clearTimeout(t1);
-            clearTimeout(t2);
-        };
-    }, [user]);
-
-    const status = useStateFromStores(
-        [PresenceStore].filter(Boolean),
-        () => (user ? PresenceStore?.getStatus?.(user.id) : "online")
-    ) || "online";
-
+function FallbackPreviewAvatar({ avatarUrl, username, status }: { avatarUrl: string; username: string; status: string; }) {
     const statusColors: Record<string, string> = {
         online: "var(--status-positive, #23a55a)",
         idle: "var(--status-warning, #f0b232)",
@@ -1169,11 +1181,125 @@ function LiveAccountProfilePreview({ pluginSettings }: { pluginSettings?: Accoun
         invisible: "var(--status-offline, #80848e)",
         offline: "var(--status-offline, #80848e)",
     };
-    const statusDotColor = statusColors[status] || statusColors.online;
+
+    return (
+        <div style={{ position: "relative", width: "32px", height: "32px", flexShrink: 0 }}>
+            {avatarUrl ? (
+                <img
+                    src={avatarUrl}
+                    alt="Avatar"
+                    style={{ width: "32px", height: "32px", borderRadius: "50%", objectFit: "cover" }}
+                />
+            ) : (
+                <div style={{ width: "32px", height: "32px", borderRadius: "50%", backgroundColor: "var(--brand-experiment, #5865f2)", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 700, fontSize: "12px" }}>
+                    {username.slice(0, 1).toUpperCase()}
+                </div>
+            )}
+            <div
+                style={{
+                    position: "absolute",
+                    bottom: "-1px",
+                    right: "-1px",
+                    width: "9px",
+                    height: "9px",
+                    borderRadius: "50%",
+                    backgroundColor: statusColors[status] || statusColors.online,
+                    border: "2px solid var(--background-base-low, #1e1f22)",
+                }}
+            />
+        </div>
+    );
+}
+
+function PreviewAvatar({ user, avatarUrl, status, hovered }: {
+    user: User | undefined;
+    avatarUrl: string;
+    status: string;
+    hovered: boolean;
+}) {
+    const { avatarSrc, avatarDecorationSrc } = useAvatarWithDecoration({
+        userId: user?.id,
+        size: "SIZE_32",
+        animateOnHover: !hovered,
+    });
+
+    const fallbackDecoration = !avatarDecorationSrc && user?.avatarDecorationData
+        ? IconUtils.getAvatarDecorationURL({
+            avatarDecoration: user.avatarDecorationData,
+            size: 32,
+            canAnimate: hovered,
+        })
+        : undefined;
+
+    return (
+        <div style={{ flexShrink: 0, width: "32px", height: "32px" }}>
+            <AvatarWithDecoration
+                src={avatarSrc || avatarUrl}
+                size="SIZE_32"
+                status={status}
+                avatarDecoration={avatarDecorationSrc ?? fallbackDecoration}
+                aria-hidden
+            />
+        </div>
+    );
+}
+
+function LiveAccountProfilePreview({ pluginSettings }: { pluginSettings?: AccountPreviewSettings; }) {
+    useSettings(ICON_COLOR_SETTINGS_KEYS);
+    const userAreaIconColor = getTestcordIconColor("userAreaButtonIconColor");
+    const user = useStateFromStores([UserStore], () => UserStore?.getCurrentUser?.());
+    const username = user?.username || "User";
+    const displayName = user?.globalName || username;
+    const avatarUrl = user?.getAvatarURL?.(undefined, 40) || "";
+    const hideLine = Boolean(pluginSettings?.hideLine);
+    const layout = pluginSettings?.userPanelLayout ?? "split_row";
+    const configs: Record<string, PreviewButtonConfig> = pluginSettings?.buttonConfigs ?? getPanelLayoutPlainSettings().buttonConfigs ?? {};
+    const { top, bottom } = getAccountPreviewButtons(layout, configs, pluginSettings);
+    const [hovered, setHovered] = useState(false);
+
+    const resolvedNameplate = useMemo(() => {
+        if (!user) return null;
+        const userWithCollectibles = user as User & {
+            nameplate?: DiscordNameplateData;
+            collectibles?: { nameplate?: unknown; };
+        };
+        if (userWithCollectibles.nameplate) return userWithCollectibles.nameplate;
+        const profile = UserProfileStore?.getUserProfile?.(user.id) as {
+            nameplate?: unknown;
+            collectibles?: { nameplate?: unknown; };
+        } | undefined;
+        const raw = userWithCollectibles.collectibles?.nameplate ?? profile?.collectibles?.nameplate ?? profile?.nameplate;
+        return raw ? toNameplate(raw) : null;
+    }, [user]);
+
+    const nameplateVars = useNameplateVars(resolvedNameplate);
+    const customNameplateUrl = useMemo(
+        () => (resolvedNameplate ? null : getFallbackCustomNameplateUrl()),
+        [resolvedNameplate]
+    );
+    const hasNameplate = Boolean(resolvedNameplate || customNameplateUrl);
+
+    const status = useStateFromStores(
+        [PresenceStore].filter(Boolean),
+        () => (user ? PresenceStore?.getStatus?.(user.id) : "online")
+    ) || "online";
+
+    const displayNameStyles = (user as (User & { displayNameStyles?: unknown; }) | undefined)?.displayNameStyles;
+    const gap = pluginSettings?.buttonGap ?? 4;
+    const rawSize = pluginSettings?.buttonContainerSize ?? 32;
+    const size = Math.min(32, Math.max(24, rawSize));
+    const iconSize = pluginSettings?.iconSize ?? 20;
+    const panelOpacity = (pluginSettings?.panelOpacity ?? 100) / 100;
+    const bottomBtnWidth = Math.min(
+        size,
+        Math.max(20, Math.floor((148 - Math.max(0, bottom.length - 1) * gap) / Math.max(1, bottom.length)))
+    );
 
     return (
         <div
             className="vc-account-profile-preview"
+            onMouseEnter={() => setHovered(true)}
+            onMouseLeave={() => setHovered(false)}
             style={{
                 position: "relative",
                 display: "flex",
@@ -1183,71 +1309,68 @@ function LiveAccountProfilePreview({ pluginSettings }: { pluginSettings?: Accoun
                 height: "auto",
                 minHeight: 0,
                 boxSizing: "border-box",
-                borderRadius: "8px",
+                borderRadius: pluginSettings?.fixProfileNameplate ? "0px" : "8px",
                 overflow: "hidden",
-                backgroundColor: "var(--background-secondary-alt, #111214)",
-                ...(nameplate?.neutral ? { "--custom-nameplate-neutral": nameplate.neutral } as any : {}),
-                ...(nameplate?.neutralHovered ? { "--custom-nameplate-neutral-hovered": nameplate.neutralHovered } as any : {}),
-            }}
+                backgroundColor: "transparent",
+                ...(resolvedNameplate ? nameplateVars : {}),
+            } as CSSProperties}
         >
-            {nameplate && (
+            {iconSize !== 20 && (
+                <style>{`
+                    .vc-account-profile-preview .panellayout-btn-preview svg,
+                    .vc-account-profile-preview .panellayout-btn-preview > div {
+                        width: ${iconSize}px !important;
+                        height: ${iconSize}px !important;
+                        max-width: 100%;
+                        max-height: 100%;
+                    }
+                `}</style>
+            )}
+
+            {resolvedNameplate ? (
+                <ErrorBoundary noop>
+                    <DiscordNameplate
+                        nameplate={resolvedNameplate}
+                        hovered={hovered}
+                        placement="account"
+                    />
+                </ErrorBoundary>
+            ) : customNameplateUrl ? (
                 <div
-                    className="container_df39b2 vc-preview-nameplate"
+                    className="vc-preview-nameplate"
                     style={{
                         position: "absolute",
                         inset: 0,
                         overflow: "hidden",
                         pointerEvents: "none",
                         zIndex: 0,
-                        background: nameplateBackground || undefined,
                     }}
                 >
-                    {nameplate.video ? (
-                        <video
-                            className="img_df39b2 account_df39b2"
-                            src={nameplate.video}
-                            poster={nameplate.poster}
-                            autoPlay
-                            loop
-                            muted
-                            playsInline
-                            style={{
-                                width: "100%",
-                                height: "100%",
-                                objectFit: "unset",
-                                objectPosition: "center",
-                                display: "block",
-                            }}
-                        />
-                    ) : nameplate.src ? (
-                        <img
-                            src={nameplate.src}
-                            alt="Nameplate"
-                            style={{
-                                width: "100%",
-                                height: "100%",
-                                objectFit: "cover",
-                                objectPosition: "center",
-                                display: "block",
-                            }}
-                        />
-                    ) : nameplate.bg ? (
-                        <div
-                            style={{
-                                width: "100%",
-                                height: "100%",
-                                backgroundImage: nameplate.bg,
-                                backgroundSize: "cover",
-                                backgroundPosition: "center",
-                            }}
-                        />
-                    ) : null}
+                    <img
+                        src={customNameplateUrl}
+                        alt=""
+                        style={{
+                            width: "100%",
+                            height: "100%",
+                            objectFit: "cover",
+                            objectPosition: "right center",
+                            opacity: 0.4,
+                            display: "block",
+                        }}
+                    />
                 </div>
-            )}
+            ) : null}
 
             {top.length > 0 && (
                 <div style={{ position: "relative", zIndex: 1, width: "100%" }}>
-                    <ActionButtonsRow buttons={top} layout={layout} configs={configs} pluginSettings={pluginSettings} />
+                    <ActionButtonsRow
+                        buttons={top}
+                        layout={layout}
+                        configs={configs}
+                        pluginSettings={pluginSettings}
+                        hasNameplate={hasNameplate}
+                        userAreaIconColor={userAreaIconColor}
+                    />
                 </div>
             )}
 
@@ -1258,7 +1381,7 @@ function LiveAccountProfilePreview({ pluginSettings }: { pluginSettings?: Accoun
                         zIndex: 1,
                         width: "calc(100% - 16px)",
                         height: "1px",
-                        backgroundColor: "var(--border-subtle, rgba(255, 255, 255, 0.06))",
+                        backgroundColor: "var(--background-modifier-accent, var(--border-muted, rgba(255, 255, 255, 0.06)))",
                         margin: "2px 8px",
                     }}
                 />
@@ -1271,69 +1394,65 @@ function LiveAccountProfilePreview({ pluginSettings }: { pluginSettings?: Accoun
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
-                    flexWrap: "wrap",
+                    flexWrap: "nowrap",
                     gap: "6px",
-                    padding: "6px 8px",
+                    padding: top.length > 0 ? "4px 8px 8px 8px" : "8px",
                     width: "100%",
                     boxSizing: "border-box",
                 }}
             >
-                <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0, flex: "1 1 56px" }}>
-                    <div style={{ position: "relative", width: "32px", height: "32px", flexShrink: 0 }}>
-                        {avatarUrl ? (
-                            <img
-                                src={avatarUrl}
-                                alt="Avatar"
-                                style={{ width: "32px", height: "32px", borderRadius: "50%", objectFit: "cover" }}
-                            />
-                        ) : (
-                            <div style={{ width: "32px", height: "32px", borderRadius: "50%", backgroundColor: "var(--brand-experiment, #5865f2)", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 700, fontSize: "12px" }}>
-                                {username.slice(0, 1).toUpperCase()}
-                            </div>
-                        )}
-                        <div
-                            style={{
-                                position: "absolute",
-                                bottom: "-1px",
-                                right: "-1px",
-                                width: "9px",
-                                height: "9px",
-                                borderRadius: "50%",
-                                backgroundColor: statusDotColor,
-                                border: "2px solid var(--background-secondary-alt, #1e1f22)",
-                            }}
-                        />
-                    </div>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0, flex: "1 1 auto" }}>
+                    <ErrorBoundary fallback={() => <FallbackPreviewAvatar avatarUrl={avatarUrl} username={username} status={status} />}>
+                        <PreviewAvatar user={user} avatarUrl={avatarUrl} status={status} hovered={hovered} />
+                    </ErrorBoundary>
 
                     <div style={{ minWidth: 0, overflow: "hidden" }}>
-                        <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--header-primary, #fff)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.2 }}>
-                            {displayName}
+                        <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--text-strong, var(--header-primary, #fff))", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.3 }}>
+                            {displayNameStyles ? (
+                                <ErrorBoundary fallback={() => displayName}>
+                                    <UserNameWithEffects
+                                        userName={displayName}
+                                        displayNameStyles={displayNameStyles}
+                                        effectDisplayType={hovered ? 2 : 1}
+                                        loop
+                                        inProfile
+                                    />
+                                </ErrorBoundary>
+                            ) : displayName}
                         </div>
-                        <div style={{ fontSize: "12px", color: "var(--text-muted, #949ba4)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textTransform: "capitalize" }}>
+                        <div style={{ fontSize: "12px", color: "var(--text-muted, var(--interactive-text-default, #949ba4))", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", textTransform: "capitalize" }}>
                             {status}
                         </div>
                     </div>
                 </div>
 
                 {bottom.length > 0 && (
-                    <div style={{ display: "flex", alignItems: "center", gap: "2px", flexShrink: 0 }}>
-                        {bottom.map(button => (
-                            <div
-                                key={button.id}
-                                style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "4px",
-                                    padding: "4px 2px",
-                                    borderRadius: "4px",
-                                    cursor: "pointer",
-                                    color: "var(--interactive-normal, #b5bac1)",
-                                }}
-                                title={button.label}
-                            >
-                                <PreviewButtonIcon button={button} settings={pluginSettings} />
-                            </div>
-                        ))}
+                    <div style={{ display: "flex", alignItems: "center", gap: `${gap}px`, flexShrink: 0, opacity: panelOpacity }}>
+                        {bottom.map(button => {
+                            const btnStyle: CSSProperties & { "--vc-plugin-icon-color"?: string; } = {
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                width: `${bottomBtnWidth}px`,
+                                height: `${size}px`,
+                                boxSizing: "border-box",
+                                cursor: "pointer",
+                                color: "var(--interactive-icon-default, var(--interactive-text-default, #b5bac1))",
+                                ...getPreviewButtonBoxStyle(button, configs[button.id], pluginSettings, hasNameplate),
+                                ...(button.isPluginButton && userAreaIconColor ? { "--vc-plugin-icon-color": userAreaIconColor } : {}),
+                            };
+
+                            return (
+                                <div
+                                    key={button.id}
+                                    className={getPreviewButtonClassName(button, pluginSettings)}
+                                    style={btnStyle}
+                                    title={button.label}
+                                >
+                                    <PreviewButtonIcon button={button} settings={pluginSettings} />
+                                </div>
+                            );
+                        })}
                     </div>
                 )}
             </div>

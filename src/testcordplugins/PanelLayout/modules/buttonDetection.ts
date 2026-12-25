@@ -12,6 +12,11 @@ export interface BtnItem {
     id: string;
     label: string;
     iconHTML: string;
+    isPluginButton?: boolean;
+    hasIconColorFix?: boolean;
+    isPlateMuted?: boolean;
+    isRedGlow?: boolean;
+    isChecked?: boolean | null;
 }
 
 export const NATIVE_BUTTON_LABELS = new Set([
@@ -224,6 +229,61 @@ export function clearBtnItemsCache() {
     btnItemsCacheKey = "";
 }
 
+function sanitizeClonedSvg(clone: SVGElement, preserveFitStyle = false): void {
+    if (preserveFitStyle) {
+        clone.setAttribute("style", "width: 100%; height: 100%;");
+    } else {
+        clone.removeAttribute("style");
+    }
+
+    clone.querySelectorAll("defs, mask, [clip-path]").forEach(node => {
+        if (node.id && node.id.includes("__lottie_element")) {
+            node.remove();
+        }
+    });
+    clone.querySelectorAll('[style*="display: none"]').forEach(node => node.remove());
+
+    const uniqueSuffix = Math.random().toString(36).substring(2, 7);
+    const idNodes = clone.querySelectorAll("[id]");
+    if (!idNodes.length) return;
+
+    const idMap = new Map<string, string>();
+    idNodes.forEach(node => {
+        const newId = `${node.id}-${uniqueSuffix}`;
+        idMap.set(node.id, newId);
+        node.id = newId;
+    });
+    clone.querySelectorAll("*").forEach(child => {
+        ["mask", "fill", "clip-path", "filter"].forEach(attr => {
+            const val = child.getAttribute(attr);
+            if (!val) return;
+            for (const [oldId, newId] of idMap) {
+                if (val === `url(#${oldId})` || val === `url('#${oldId}')` || val === `url("#${oldId}")`) {
+                    child.setAttribute(attr, `url(#${newId})`);
+                    break;
+                }
+            }
+        });
+    });
+}
+
+function inspectButtonState(el: HTMLElement) {
+    const btn = el.tagName === "BUTTON" ? el : (el.querySelector("button") ?? el);
+    const lottie = el.querySelector<HTMLElement>('[class*="lottieIcon"]');
+    const lottieColor = lottie?.style.getPropertyValue("--__lottieIconColor").trim() ?? "";
+    const isPluginButton = el.classList.contains("vc-plugin-icon-button") || btn.classList.contains("vc-plugin-icon-button");
+    const hasIconColorFix = el.classList.contains("icon-color-fix") || btn.classList.contains("icon-color-fix");
+    const isPlateMuted = el.matches('[class*="plateMuted_"]') || btn.matches('[class*="plateMuted_"]');
+    const isRedGlow = el.matches('[class*="redGlow_"]') || btn.matches('[class*="redGlow_"]');
+    const aria = btn.getAttribute("aria-checked")
+        ?? el.getAttribute("aria-checked")
+        ?? btn.getAttribute("aria-pressed")
+        ?? el.getAttribute("aria-pressed");
+    const isChecked = aria === "true" ? true : aria === "false" ? false : null;
+
+    return { lottie, lottieColor, isPluginButton, hasIconColorFix, isPlateMuted, isRedGlow, isChecked };
+}
+
 export function getBtnItems(orderResolver?: (id: string) => number, withCallButtons: boolean = false): BtnItem[] {
     const buttons = getAllButtons(withCallButtons);
     const resolver = orderResolver ?? (id => getPanelLayoutPlainSettings().buttonConfigs?.[id]?.order ?? 0);
@@ -231,61 +291,38 @@ export function getBtnItems(orderResolver?: (id: string) => number, withCallButt
 
     const resolveRawLabel = withCallButtons ? getBtnLabelWithCallButtons : getBtnLabel;
 
-    const key = buttons.map(el => getCanonicalLabel(resolveRawLabel(el) ?? "")).join("|");
+    const states = buttons.map(el => ({
+        el,
+        rawLabel: resolveRawLabel(el),
+        state: inspectButtonState(el),
+    }));
+
+    const key = states.map(({ rawLabel, state }) =>
+        `${rawLabel ?? ""}:${state.isChecked ?? ""}:${state.isPlateMuted ? 1 : 0}:${state.isRedGlow ? 1 : 0}:${state.isPluginButton ? 1 : 0}:${state.hasIconColorFix ? 1 : 0}:${state.lottieColor}`
+    ).join("|");
     if (btnItemsCache && key === btnItemsCacheKey) {
         return sort(btnItemsCache);
     }
 
     const seen = new Set<string>();
     const out: BtnItem[] = [];
-    for (const el of buttons) {
-        const rawLabel = resolveRawLabel(el);
+    for (const { el, rawLabel, state } of states) {
         if (!rawLabel) continue;
         const label = getCanonicalLabel(rawLabel);
         if (seen.has(label)) continue;
         seen.add(label);
 
         let iconHTML = "";
-        const svg = el.querySelector("svg");
-        if (svg) {
-            const clone = svg.cloneNode(true) as SVGElement;
-            clone.removeAttribute("style");
-
-            clone.querySelectorAll("defs, mask, [clip-path]").forEach(node => {
-                if (node.id && node.id.includes("__lottie_element")) {
-                    node.remove();
-                }
-            });
-            clone.querySelectorAll('[style*="display: none"]').forEach(node => node.remove());
-
-            const uniqueSuffix = Math.random().toString(36).substring(2, 7);
-            const idNodes = clone.querySelectorAll("[id]");
-            if (idNodes.length) {
-                const idMap = new Map<string, string>();
-                idNodes.forEach(node => {
-                    const newId = `${node.id}-${uniqueSuffix}`;
-                    idMap.set(node.id, newId);
-                    node.id = newId;
-                });
-                clone.querySelectorAll("*").forEach(child => {
-                    ["mask", "fill", "clip-path", "filter"].forEach(attr => {
-                        const val = child.getAttribute(attr);
-                        if (!val) return;
-                        for (const [oldId, newId] of idMap) {
-                            if (val === `url(#${oldId})` || val === `url('#${oldId}')` || val === `url("#${oldId}")`) {
-                                child.setAttribute(attr, `url(#${newId})`);
-                                break;
-                            }
-                        }
-                    });
-                });
-            }
-
+        if (state.lottie) {
+            const clone = state.lottie.cloneNode(true) as HTMLElement;
+            const innerSvg = clone.querySelector("svg");
+            if (innerSvg) sanitizeClonedSvg(innerSvg, true);
             iconHTML = clone.outerHTML;
         } else {
-            const lottie = el.querySelector('[class*="lottieIcon"]');
-            if (lottie) {
-                const clone = lottie.cloneNode(true) as HTMLElement;
+            const svg = el.querySelector("svg");
+            if (svg) {
+                const clone = svg.cloneNode(true) as SVGElement;
+                sanitizeClonedSvg(clone);
                 iconHTML = clone.outerHTML;
             }
         }
@@ -294,7 +331,16 @@ export function getBtnItems(orderResolver?: (id: string) => number, withCallButt
             iconHTML = `<span style="font-size:11px;font-weight:bold;color:var(--text-muted);">${label.slice(0, 2).toUpperCase()}</span>`;
         }
 
-        out.push({ id: label, label, iconHTML });
+        out.push({
+            id: label,
+            label,
+            iconHTML,
+            isPluginButton: state.isPluginButton,
+            hasIconColorFix: state.hasIconColorFix,
+            isPlateMuted: state.isPlateMuted,
+            isRedGlow: state.isRedGlow,
+            isChecked: state.isChecked,
+        });
     }
 
     btnItemsCache = out;
