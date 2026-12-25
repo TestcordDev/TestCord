@@ -77,11 +77,13 @@ let consecutiveFailures = 0;
 let handshakeRateLimitedUntil = 0;
 
 const decryptedCache = new Map<string, CacheEntry>();
+const priorityQueue = new Set<string>();
 const pendingQueue = new Set<string>();
 const inFlightIds = new Set<string>();
 const recentLookupTimestamps: number[] = [];
 
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushTimerAt = 0;
 let flushInProgress = false;
 let badgeDataVersion = 0;
 let badgesMirrorTarget: Record<string, EncryptedBadgeRecord[]> = {};
@@ -278,20 +280,27 @@ function availableRateBudget(): number {
 let startupFlushCancel: (() => void) | null = null;
 
 function scheduleFlush(delayMs = BATCH_DEBOUNCE_MS): void {
-    if (lifecycleController.signal.aborted || flushTimer !== null || startupFlushCancel !== null || pendingQueue.size === 0) return;
+    if (lifecycleController.signal.aborted || startupFlushCancel !== null || (priorityQueue.size === 0 && pendingQueue.size === 0)) return;
     if (!isStartupFirstRenderComplete()) {
         // Defer X25519 envelope sealing, CPU PoW, and badge API handshake until after
         // Discord records app_first_render_after_ready_payload so startup is never stalled.
         startupFlushCancel = runAfterFirstRender(() => {
             startupFlushCancel = null;
-            if (!lifecycleController.signal.aborted && pendingQueue.size > 0) {
+            if (!lifecycleController.signal.aborted && (priorityQueue.size > 0 || pendingQueue.size > 0)) {
                 void flushBadgeQueue();
             }
         }, { delayMs: Math.max(delayMs, 250), fallbackMs: 12_000 });
         return;
     }
+    const targetAt = Date.now() + delayMs;
+    if (flushTimer !== null) {
+        if (targetAt >= flushTimerAt) return;
+        clearTimeout(flushTimer);
+    }
+    flushTimerAt = targetAt;
     flushTimer = setTimeout(() => {
         flushTimer = null;
+        flushTimerAt = 0;
         void flushBadgeQueue();
     }, delayMs);
 }
@@ -439,13 +448,14 @@ async function executeQueryBatch(
 }
 
 async function flushBadgeQueue(): Promise<void> {
-    if (lifecycleController.signal.aborted || flushInProgress || pendingQueue.size === 0 || !isConfigured()) return;
+    if (lifecycleController.signal.aborted || flushInProgress || (priorityQueue.size === 0 && pendingQueue.size === 0) || !isConfigured()) return;
     if (Date.now() < circuitBackoffUntil) {
         scheduleFlush(Math.max(1000, circuitBackoffUntil - Date.now()));
         return;
     }
 
-    if (availableRateBudget() <= INTERACTIVE_LOOKUP_RESERVE) {
+    const budget = availableRateBudget();
+    if (priorityQueue.size > 0 ? budget < 1 : budget <= INTERACTIVE_LOOKUP_RESERVE) {
         scheduleFlush(2500);
         return;
     }
@@ -458,16 +468,29 @@ async function flushBadgeQueue(): Promise<void> {
         signal.throwIfAborted();
         if (!session) return;
 
-        const batchSize = Math.min(MAX_BATCH_HASHES, availableRateBudget() - INTERACTIVE_LOOKUP_RESERVE);
-        if (batchSize <= 0) return;
+        const liveBudget = availableRateBudget();
+        const prioritySlots = Math.min(MAX_BATCH_HASHES, liveBudget);
+        const backgroundBudget = Math.max(0, liveBudget - INTERACTIVE_LOOKUP_RESERVE);
         const now = Date.now();
-        for (const id of pendingQueue) {
-            pendingQueue.delete(id);
+        for (const id of priorityQueue) {
+            if (batch.length >= prioritySlots) break;
+            priorityQueue.delete(id);
             inFlightIds.add(id);
             batch.push(id);
             recentLookupTimestamps.push(now);
-            if (batch.length === batchSize) break;
         }
+        const backgroundSlots = Math.min(MAX_BATCH_HASHES - batch.length, Math.max(0, backgroundBudget - batch.length));
+        if (backgroundSlots > 0) {
+            let added = 0;
+            for (const id of pendingQueue) {
+                pendingQueue.delete(id);
+                inFlightIds.add(id);
+                batch.push(id);
+                recentLookupTimestamps.push(now);
+                if (++added === backgroundSlots) break;
+            }
+        }
+        if (batch.length === 0) return;
 
         await executeQueryBatch(batch, session, true, signal);
         signal.throwIfAborted();
@@ -481,7 +504,7 @@ async function flushBadgeQueue(): Promise<void> {
             inFlightIds.delete(id);
         }
         flushInProgress = false;
-        if (!lifecycleController.signal.aborted && pendingQueue.size > 0) {
+        if (!lifecycleController.signal.aborted && (priorityQueue.size > 0 || pendingQueue.size > 0)) {
             scheduleFlush(BATCH_DEBOUNCE_MS);
         }
     }
@@ -524,8 +547,8 @@ export function isRecentlyCheckedBadgeId(id: string): boolean {
     return recentlyCheckedIds.has(id);
 }
 
-export function enqueueNormalizedBadgeLookup(cleanId: string, force = false): void {
-    if (!force && recentlyCheckedIds.has(cleanId)) return;
+export function enqueueNormalizedBadgeLookup(cleanId: string, force = false, priority = false): void {
+    if (!force && !priority && recentlyCheckedIds.has(cleanId)) return;
     if (!isConfigured()) return;
     if (!force) {
         const cached = decryptedCache.get(cleanId);
@@ -539,7 +562,22 @@ export function enqueueNormalizedBadgeLookup(cleanId: string, force = false): vo
             }
         }
     }
-    if (pendingQueue.has(cleanId) || inFlightIds.has(cleanId)) {
+    if (inFlightIds.has(cleanId)) {
+        markRecentlyChecked(cleanId);
+        return;
+    }
+    if (priority) {
+        pendingQueue.delete(cleanId);
+        if (priorityQueue.has(cleanId)) {
+            markRecentlyChecked(cleanId);
+            return;
+        }
+        priorityQueue.add(cleanId);
+        markRecentlyChecked(cleanId);
+        scheduleFlush();
+        return;
+    }
+    if (priorityQueue.has(cleanId) || pendingQueue.has(cleanId)) {
         markRecentlyChecked(cleanId);
         return;
     }
@@ -549,12 +587,12 @@ export function enqueueNormalizedBadgeLookup(cleanId: string, force = false): vo
     scheduleFlush();
 }
 
-export function enqueueEncryptedBadgeLookup(userId: string, force = false): void {
-    if (!force && recentlyCheckedIds.has(userId)) return;
+export function enqueueEncryptedBadgeLookup(userId: string, force = false, priority = false): void {
+    if (!force && !priority && recentlyCheckedIds.has(userId)) return;
     if (!isConfigured()) return;
     const cleanId = normalizeSnowflake(userId);
     if (!cleanId) return;
-    enqueueNormalizedBadgeLookup(cleanId, force);
+    enqueueNormalizedBadgeLookup(cleanId, force, priority);
 }
 
 export function getEncryptedCustomBadgesSync(userId: string): EncryptedBadgeRecord[] {
@@ -594,7 +632,7 @@ export async function warmUpEncryptedBadges(initialUserId?: string): Promise<voi
     await ensureBadgeSession();
     if (signal.aborted) return;
     if (initialUserId && isValidSnowflake(initialUserId)) {
-        enqueueEncryptedBadgeLookup(initialUserId);
+        enqueueEncryptedBadgeLookup(initialUserId, false, true);
     }
 }
 
@@ -635,7 +673,9 @@ export function stopEncryptedBadges(): void {
     if (flushTimer !== null) {
         clearTimeout(flushTimer);
         flushTimer = null;
+        flushTimerAt = 0;
     }
+    priorityQueue.clear();
     pendingQueue.clear();
     inFlightIds.clear();
     decryptedCache.clear();

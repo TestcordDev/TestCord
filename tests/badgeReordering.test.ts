@@ -80,25 +80,27 @@ test("opening another profile refreshes assigned badges with global spoofs off",
     const start = pluginSource.indexOf("        USER_PROFILE_FETCH_START(");
     const end = pluginSource.indexOf("\n    },", start);
     const helperSettings = { enableCustomBadges: true, showGlobalSpoofedBadges: false };
-    const lookups: [string, boolean][] = [];
-    const { USER_PROFILE_FETCH_START, USER_PROFILE_MODAL_OPEN } = runInNewContext(
+    const lookups: [string, boolean, boolean][] = [];
+    const { USER_PROFILE_FETCH_START, USER_PROFILE_MODAL_OPEN, BADGE_DIRECTORY_FETCH_START } = runInNewContext(
         `${compile(`const flux = {${pluginSource.slice(start, end)}};`)}\nflux;`,
         {
             Settings: { plugins: { TestcordHelper: helperSettings } },
             PlainSettings: { plugins: { TestcordHelper: helperSettings } },
             globalSpoofsVisible: () => helperSettings.showGlobalSpoofedBadges,
-            enqueueEncryptedBadgeLookup: (id: string, force = false) => lookups.push([id, force]),
+            enqueueEncryptedBadgeLookup: (id: string, force = false, priority = false) => lookups.push([id, force, priority]),
         }
     );
     const profile = { userId: "123" };
     USER_PROFILE_FETCH_START(profile);
     USER_PROFILE_MODAL_OPEN(profile);
-    assert.deepEqual(lookups, [["123", false], ["123", true]]);
+    BADGE_DIRECTORY_FETCH_START(profile);
+    assert.deepEqual(lookups, [["123", false, false], ["123", true, true], ["123", false, true]]);
 
     helperSettings.enableCustomBadges = false;
     USER_PROFILE_FETCH_START(profile);
     USER_PROFILE_MODAL_OPEN(profile);
-    assert.equal(lookups.length, 2);
+    BADGE_DIRECTORY_FETCH_START(profile);
+    assert.equal(lookups.length, 3);
 });
 
 test("profile and badge directory paths do not sort the server ordered custom badges", () => {

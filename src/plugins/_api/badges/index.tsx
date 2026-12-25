@@ -572,6 +572,7 @@ export default definePlugin({
             bindEncryptedBadgesState(TestcordCustomBadges, emitUserBadgeAuthChange);
             const userId = getLayoutOwnerId();
             if (userId) {
+                enqueueEncryptedBadgeLookup(userId, false, true);
                 void restoreOwnerSessions(userId);
                 void loadLocalBadgeLayout(userId);
                 void warmUpEncryptedBadges(userId);
@@ -584,7 +585,12 @@ export default definePlugin({
         },
         USER_PROFILE_MODAL_OPEN({ userId }: { userId?: string; }) {
             if (userId && PlainSettings.plugins.TestcordHelper?.enableCustomBadges !== false) {
-                enqueueEncryptedBadgeLookup(userId, true);
+                enqueueEncryptedBadgeLookup(userId, true, true);
+            }
+        },
+        BADGE_DIRECTORY_FETCH_START({ userId }: { userId?: string; }) {
+            if (userId && PlainSettings.plugins.TestcordHelper?.enableCustomBadges !== false) {
+                enqueueEncryptedBadgeLookup(userId, false, true);
             }
         }
     },
@@ -612,6 +618,8 @@ export default definePlugin({
         startPersonalBadgeLayouts(updateBadgeLayoutViews);
         startUserBadgeAuth(updateBadgeLayoutViews);
         bindEncryptedBadgesState(TestcordCustomBadges, emitUserBadgeAuthChange);
+        const initialOwnerId = getLayoutOwnerId() || UserStore.getCurrentUser()?.id;
+        if (initialOwnerId) enqueueEncryptedBadgeLookup(initialOwnerId, false, true);
         cancelBadgeStartupLoad?.();
         cancelBadgeStartupLoad = runAfterFirstRender(() => {
             cancelBadgeStartupLoad = null;
@@ -623,7 +631,12 @@ export default definePlugin({
                 await loadAllBadges();
                 if (generation !== layoutGeneration) return;
                 clearInterval(intervalId);
-                intervalId = setInterval(loadAllBadges, 1000 * 60 * 30); // 30 minutes
+                intervalId = setInterval(() => {
+                    void loadAllBadges().then(() => {
+                        const selfId = getLayoutOwnerId() || UserStore.getCurrentUser()?.id;
+                        if (selfId) enqueueEncryptedBadgeLookup(selfId, true, true);
+                    });
+                }, 1000 * 60 * 30); // 30 minutes
             })();
         }, { delayMs: 500, fallbackMs: 12_000 });
     },
@@ -761,6 +774,9 @@ export default definePlugin({
     },
 
     getCombinedDirectoryBadges(nativeBadges: LayoutDirectoryBadge[], userId: string) {
+        if (typeof enqueueEncryptedBadgeLookup === "function") {
+            enqueueEncryptedBadgeLookup(userId, false, true);
+        }
         const hydratedNative = [...nativeBadges];
         const templates = typeof NativeCatalogTemplates !== "undefined" ? NativeCatalogTemplates : undefined;
         if (templates) {

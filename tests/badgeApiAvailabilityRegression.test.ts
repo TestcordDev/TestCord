@@ -955,3 +955,66 @@ test("stop and rebind during handshake decryption cannot install the old session
     assert.equal(queriedSession, "new-session", "the stopped handshake must not become the active session");
     assert.equal(verifyCalls, 2, "the replacement lifecycle must establish its own session");
 });
+
+test("priority badge lookups promote users ahead of saturated background lookups", { timeout: 5000 }, async t => {
+    const selfId = "223456789012345";
+    const viewedId = "223456789012346";
+    const batches: string[][] = [];
+    let resolveUpdate: (() => void) | null = null;
+    const waitUpdate = () => new Promise<void>(resolve => {
+        resolveUpdate = resolve;
+    });
+    const encrypted = loadEncrypted({
+        MAX_BATCH_HASHES: 20,
+        base64UrlToBytes: () => new Uint8Array(32),
+        computeClientAttestation: async () => "attestation",
+        computeClientBlindToken: async (id: string) => `token-${id}`,
+        decryptUserBadgeBlob: async () => ({ tooltip: "Testcord Owner", badge: "owner.png" }),
+        isValidSnowflake: () => true,
+        randomNonceHex: () => "nonce",
+        sealClientEnvelope: async (_key: unknown, _path: unknown, payload: { type?: string; hashes?: string[]; }) => ({
+            wireBytes: new Uint8Array(),
+            openResponse: async () => {
+                if (payload.type === "init") return { type: "challenge", difficulty: 0 };
+                if (payload.type === "verify") return { type: "session", sessionToken: "session", expiresAt: Date.now() + 600_000 };
+                const hashes = payload.hashes ?? [];
+                batches.push(hashes);
+                const badges: Record<string, string[]> = {};
+                if (hashes.includes(`token-${selfId}`)) badges[`token-${selfId}`] = ["blob"];
+                if (hashes.includes(`token-${viewedId}`)) badges[`token-${viewedId}`] = ["blob"];
+                return { badges };
+            }
+        }),
+        solvePowChallenge: async () => "0",
+        toBufferSource: (bytes: Uint8Array) => bytes.buffer
+    }, async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) }));
+    t.after(() => encrypted.stopEncryptedBadges());
+    encrypted.bindEncryptedBadgesState({}, () => {
+        const fn = resolveUpdate;
+        resolveUpdate = null;
+        fn?.();
+    });
+
+    const firstUpdate = waitUpdate();
+    for (let i = 0; i < 30; i++) encrypted.enqueueEncryptedBadgeLookup(String(323456789012300 + i));
+    encrypted.enqueueEncryptedBadgeLookup(selfId);
+    encrypted.enqueueEncryptedBadgeLookup(selfId, false, true);
+
+    await firstUpdate;
+    assert.equal(batches[0]?.[0], `token-${selfId}`, "promoted user must be queried in the very first batch");
+    assert.equal(encrypted.getCachedEncryptedCustomBadges(selfId)[0]?.tooltip, "Testcord Owner");
+
+    // Wait for background queue to saturate the remaining 2 background slots (20 + 2 = 22)
+    const deadline = Date.now() + 2000;
+    while (batches.length < 2 && Date.now() < deadline) {
+        await new Promise<void>(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(batches.length, 2);
+
+    // Even with background slots saturated, a priority lookup still drains using reserved slots
+    const secondUpdate = waitUpdate();
+    encrypted.enqueueEncryptedBadgeLookup(viewedId, false, true);
+    await secondUpdate;
+    assert.deepEqual([...batches[2]], [`token-${viewedId}`]);
+    assert.equal(encrypted.getCachedEncryptedCustomBadges(viewedId)[0]?.tooltip, "Testcord Owner");
+});
