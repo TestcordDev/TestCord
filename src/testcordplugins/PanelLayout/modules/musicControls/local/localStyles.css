@@ -1,0 +1,437 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#vc-local-player {
+    padding: 12px;
+    background: var(--background-base-low);
+    margin: 0;
+    border-top-left-radius: 10px;
+    border-top-right-radius: 10px;
+
+    --vc-local-accent: var(--brand-500, #5865f2);
+    --vc-local-slider-gradient: linear-gradient(to right, var(--vc-local-accent) 80%, #99aab5 100%);
+    --vc-local-accent-90: color-mix(in hsl, var(--vc-local-accent), transparent 90%);
+    --vc-local-accent-80: color-mix(in hsl, var(--vc-local-accent), transparent 80%);
+}
+
+#vc-local-player.vc-local-idle {
+    padding: 8px 12px;
+}
+
+.vc-local-idle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+
+.vc-local-idle-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+#vc-local-info-wrapper {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: 3em;
+    gap: 0.5em;
+}
+
+.vc-local-cover-placeholder {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-sm, 4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    background: var(--vc-local-accent-90);
+    color: var(--vc-local-accent);
+    cursor: pointer;
+    border: 0;
+    padding: 0;
+}
+
+.vc-local-cover-placeholder:hover {
+    background: var(--vc-local-accent-80);
+}
+
+#vc-local-titles {
+    display: flex;
+    flex-direction: column;
+    padding: 0.2rem;
+    align-items: flex-start;
+    place-content: flex-start center;
+    overflow: hidden;
+    min-width: 0;
+    flex: 1;
+}
+
+#vc-local-song-title {
+    color: var(--text-strong, var(--text-default));
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+#vc-local-song-title:hover {
+    text-decoration: underline;
+}
+
+.vc-local-secondary-song-info {
+    font-size: 12px;
+    color: var(--text-muted, var(--text-default));
+}
+
+.vc-local-ellipoverflow {
+    white-space: nowrap;
+    overflow: hidden;
+    width: 100%;
+    text-overflow: ellipsis;
+}
+
+.vc-local-problem {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--text-danger);
+    overflow-wrap: anywhere;
+}
+
+#vc-local-progress-bar {
+    position: relative;
+    color: var(--text-default);
+    width: 100%;
+    margin: 0.5em 0 5px;
+}
+
+#vc-local-progress-bar > [class*="slider"],
+.vc-local-seek-bar > [class*="slider"] {
+    flex-grow: 1;
+    width: 100%;
+    padding: 0 !important; /* Overrides Discord Slider default padding */
+}
+
+#vc-local-progress-bar > [class*="slider"] [class*="bar"],
+.vc-local-seek-bar > [class*="slider"] [class*="bar"] {
+    height: 3px !important; /* Overrides Discord Slider inline bar height */
+    top: calc(12px - 4px / 2 + var(--bar-offset, 0px));
+}
+
+#vc-local-progress-bar > [class*="slider"] [class*="barFill"],
+.vc-local-seek-bar > [class*="slider"] [class*="barFill"] {
+    background-image: var(--vc-local-slider-gradient);
+}
+
+#vc-local-progress-bar > [class*="slider"] [class*="grabber"],
+.vc-local-seek-bar > [class*="slider"] [class*="grabber"] {
+    background-color: var(--vc-local-accent);
+    width: 12px !important; /* Overrides Discord Slider inline grabber size */
+    height: 12px !important; /* Overrides Discord Slider inline grabber size */
+    margin-top: calc(13px / -2 + var(--bar-offset, 0px) / 2);
+    margin-left: -0.5px;
+    border: unset;
+    color: var(--interactive-icon-default);
+    opacity: 0;
+    transition: opacity 0.1s;
+}
+
+#vc-local-progress-bar:hover > [class*="slider"] [class*="grabber"],
+.vc-local-seek-bar:hover > [class*="slider"] [class*="grabber"] {
+    opacity: 1;
+}
+
+.vc-local-progress-time {
+    margin-top: 8px;
+    font-family: var(--font-code);
+    font-size: 12px;
+    top: 10px;
+    position: absolute;
+}
+
+.vc-local-time-left {
+    left: 0;
+}
+
+.vc-local-time-right {
+    right: 0;
+}
+
+.vc-local-button-row {
+    justify-content: center;
+    margin-top: 14px;
+}
+
+.vc-local-button {
+    margin: 0 2px;
+    border-radius: var(--radius-sm, 4px);
+    background: none;
+    border: 0;
+    color: var(--interactive-icon-default, var(--interactive-normal));
+    padding: 0;
+    width: 30px;
+    height: 30px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    position: relative;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.vc-local-button:hover:not(:disabled) {
+    color: var(--interactive-icon-hover, var(--interactive-hover));
+    background-color: var(--background-mod-strong, var(--background-modifier-hover));
+}
+
+.vc-local-button:disabled {
+    cursor: default;
+    opacity: 0.45;
+}
+
+.vc-local-button svg {
+    height: 20px;
+    width: 20px;
+}
+
+.vc-local-button-active {
+    background-color: var(--vc-local-accent-90);
+    color: var(--vc-local-accent);
+}
+
+.vc-local-button-active:hover:not(:disabled) {
+    background-color: var(--vc-local-accent-80);
+    color: var(--vc-local-accent);
+}
+
+.vc-local-repeat-1 {
+    font-size: 70%;
+    font-weight: 700;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-55%, -50%);
+}
+
+/* Lyrics strip & modal */
+
+.vc-local-lyrics {
+    padding: 0.375rem 0.5rem;
+    text-align: center;
+    overflow: hidden;
+    max-height: 60px;
+    cursor: pointer;
+    mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+    user-select: none;
+    background: var(--background-base-low);
+}
+
+.vc-local-lyrics-music-note {
+    font-size: 16px;
+    text-align: center;
+    color: var(--text-muted);
+    height: 18px;
+    margin: 3px;
+}
+
+.vc-local-lyrics-current {
+    font-weight: 600;
+    color: var(--text-strong, var(--text-default));
+}
+
+.vc-local-lyrics-next {
+    opacity: 0.85;
+    color: var(--text-muted);
+}
+
+.vc-local-lyrics-prev {
+    opacity: 0.65;
+    color: var(--text-muted);
+}
+
+.vc-local-lyrics-modal-body {
+    max-height: 65vh;
+    overflow-y: auto;
+    padding: 16px;
+    text-align: center;
+    line-height: 2em;
+}
+
+.vc-local-lyrics-modal-empty {
+    color: var(--text-muted);
+    padding: 32px 16px;
+    display: grid;
+    gap: 10px;
+    justify-items: center;
+}
+
+.vc-local-lyrics-modal-line {
+    padding: 4px 8px;
+    border-radius: 6px;
+    color: var(--text-muted);
+    opacity: 0.7;
+    cursor: pointer;
+    transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.vc-local-lyrics-modal-line:hover {
+    opacity: 1;
+    background: var(--background-mod-subtle, var(--background-modifier-hover));
+}
+
+.vc-local-lyrics-modal-line-current {
+    opacity: 1;
+    font-weight: 700;
+    color: var(--text-strong, var(--text-default));
+}
+
+/* Header bar quick popout */
+
+.vc-local-popout {
+    width: 312px;
+    padding: 12px;
+    border-radius: var(--radius-md, 8px);
+    background: var(--background-floating, var(--background-base-low));
+    border: 1px solid var(--border-subtle);
+    box-shadow: 0 12px 36px rgb(0 0 0 / 45%);
+    display: grid;
+    gap: 10px;
+    color: var(--text-default);
+
+    --vc-local-accent: var(--brand-500, #5865f2);
+    --vc-local-slider-gradient: linear-gradient(to right, var(--vc-local-accent) 80%, #99aab5 100%);
+    --vc-local-accent-90: color-mix(in hsl, var(--vc-local-accent), transparent 90%);
+    --vc-local-accent-80: color-mix(in hsl, var(--vc-local-accent), transparent 80%);
+}
+
+.vc-local-popout-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.vc-local-popout-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.vc-local-seek-bar {
+    position: relative;
+    width: 100%;
+    padding-bottom: 16px;
+}
+
+.vc-local-volume-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.vc-local-volume-label {
+    font-size: 12px;
+    color: var(--text-muted);
+    min-width: 68px;
+    flex-shrink: 0;
+}
+
+.vc-local-volume-slider {
+    flex: 1;
+    min-width: 0;
+}
+
+.vc-local-track-list {
+    display: grid;
+    gap: 4px;
+    max-height: 220px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 2px;
+}
+
+.vc-local-modal-list {
+    max-height: 360px;
+}
+
+.vc-local-track-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: var(--radius-sm, 4px);
+    background: transparent;
+    color: var(--text-default);
+    text-align: left;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.vc-local-track-item:hover {
+    background: var(--background-mod-subtle, var(--background-modifier-hover));
+}
+
+.vc-local-track-item-active {
+    background: var(--vc-local-accent-90);
+    color: var(--text-strong, var(--text-default));
+}
+
+.vc-local-track-index {
+    font-family: var(--font-code);
+    font-size: 11px;
+    color: var(--text-muted);
+    min-width: 24px;
+    text-align: right;
+    flex-shrink: 0;
+}
+
+.vc-local-track-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+}
+
+.vc-local-modal {
+    display: grid;
+    gap: 12px;
+    color: var(--text-default);
+
+    --vc-local-accent: var(--brand-500, #5865f2);
+    --vc-local-slider-gradient: linear-gradient(to right, var(--vc-local-accent) 80%, #99aab5 100%);
+    --vc-local-accent-90: color-mix(in hsl, var(--vc-local-accent), transparent 90%);
+    --vc-local-accent-80: color-mix(in hsl, var(--vc-local-accent), transparent 80%);
+}
+
+.vc-local-modal-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.vc-local-modal-search {
+    flex: 1 1 180px;
+}
+
+.vc-local-folder-path {
+    font-family: var(--font-code);
+    font-size: 11px;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+
+.vc-local-empty {
+    padding: 16px 8px;
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 13px;
+}

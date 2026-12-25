@@ -6,10 +6,10 @@
 
 import { safeFetch } from "@main/utils/safeFetch";
 import { exec, execFile } from "child_process";
-import { type IpcMainInvokeEvent, shell } from "electron";
+import { app, type IpcMainInvokeEvent, shell } from "electron";
 import { existsSync, mkdirSync } from "fs";
-import { mkdir, readdir, readFile, unlink, writeFile } from "fs/promises";
-import { basename, join, resolve } from "path";
+import { mkdir, readdir, readFile, realpath, stat, unlink, writeFile } from "fs/promises";
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from "path";
 import { promisify } from "util";
 
 const execAsync = promisify(exec);
@@ -487,5 +487,147 @@ export async function ciderRequest(
                 ? { code: "TIMEOUT", message: "Cider took too long to respond." }
                 : { code: "UNAVAILABLE", message: "Could not contact the Cider v2 API. Check that Cider is running with its API enabled." }
         };
+    }
+}
+
+const LOCAL_AUDIO_MIME: Record<string, string> = {
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".opus": "audio/opus",
+    ".webm": "audio/webm",
+};
+
+const MAX_LOCAL_AUDIO_BYTES = 150 * 1024 * 1024;
+
+function isPathInsideDir(root: string, target: string): boolean {
+    const rel = relative(root, target);
+    return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
+}
+
+async function resolveLocalMusicDir(customDir?: unknown): Promise<{ path?: string; error?: string; }> {
+    if (typeof customDir === "string" && customDir.trim()) {
+        const trimmed = customDir.trim();
+        if (trimmed.length > 1024 || trimmed.includes("\0") || !isAbsolute(trimmed)) {
+            return { error: "Custom music folder must be an absolute directory path." };
+        }
+        try {
+            const resolved = resolve(trimmed);
+            const info = await stat(resolved);
+            if (!info.isDirectory()) {
+                return { error: "Custom music folder path is not a directory." };
+            }
+            return { path: await realpath(resolved) };
+        } catch {
+            return { error: "Custom music folder does not exist or cannot be accessed." };
+        }
+    }
+
+    try {
+        const defaultDir = join(app.getPath("userData"), "EasyMusic");
+        await mkdir(defaultDir, { recursive: true });
+        return { path: await realpath(defaultDir) };
+    } catch {
+        return { error: "Failed to initialize the local music folder." };
+    }
+}
+
+export async function ensureLocalMusicFolder(
+    _: IpcMainInvokeEvent,
+    customDir?: string
+): Promise<{ success: boolean; path?: string; error?: string; }> {
+    const resolved = await resolveLocalMusicDir(customDir);
+    if (!resolved.path) {
+        return { success: false, error: resolved.error ?? "Unable to access music folder." };
+    }
+    return { success: true, path: resolved.path };
+}
+
+export async function getLocalMusicSongs(
+    _: IpcMainInvokeEvent,
+    customDir?: string
+): Promise<{ success: boolean; songs: string[]; path?: string; error?: string; }> {
+    const resolved = await resolveLocalMusicDir(customDir);
+    if (!resolved.path) {
+        return { success: false, songs: [], error: resolved.error ?? "Unable to access music folder." };
+    }
+
+    try {
+        const entries = await readdir(resolved.path, { withFileTypes: true });
+        const songs: string[] = [];
+        for (const entry of entries) {
+            if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+            const ext = extname(entry.name).toLowerCase();
+            if (!Object.hasOwn(LOCAL_AUDIO_MIME, ext)) continue;
+            songs.push(entry.name);
+        }
+        songs.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
+        return { success: true, songs, path: resolved.path };
+    } catch {
+        return { success: false, songs: [], path: resolved.path, error: "Failed to read the local music folder." };
+    }
+}
+
+export async function readLocalMusicSong(
+    _: IpcMainInvokeEvent,
+    name: string,
+    customDir?: string
+): Promise<{ success: boolean; data?: ArrayBuffer; mimeType?: string; error?: string; }> {
+    if (typeof name !== "string" || !name || name.length > 512 || basename(name) !== name || name.includes("\0")) {
+        return { success: false, error: "Invalid audio filename." };
+    }
+
+    const ext = extname(name).toLowerCase();
+    const mimeType = LOCAL_AUDIO_MIME[ext];
+    if (!mimeType) {
+        return { success: false, error: "Unsupported audio format." };
+    }
+
+    const resolved = await resolveLocalMusicDir(customDir);
+    if (!resolved.path) {
+        return { success: false, error: resolved.error ?? "Unable to access music folder." };
+    }
+
+    try {
+        const candidate = resolve(resolved.path, name);
+        const actual = await realpath(candidate);
+        if (!isPathInsideDir(resolved.path, actual)) {
+            return { success: false, error: "Audio file is outside the music folder." };
+        }
+        const info = await stat(actual);
+        if (!info.isFile()) {
+            return { success: false, error: "Requested audio path is not a file." };
+        }
+        if (info.size > MAX_LOCAL_AUDIO_BYTES) {
+            return { success: false, error: "Audio file exceeds the 150 MB limit." };
+        }
+        const buffer = await readFile(actual);
+        const data = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
+        return { success: true, data, mimeType };
+    } catch {
+        return { success: false, error: "Failed to read the selected audio file." };
+    }
+}
+
+export async function openLocalMusicFolder(
+    _: IpcMainInvokeEvent,
+    customDir?: string
+): Promise<{ success: boolean; error?: string; }> {
+    const resolved = await resolveLocalMusicDir(customDir);
+    if (!resolved.path) {
+        return { success: false, error: resolved.error ?? "Unable to access music folder." };
+    }
+
+    try {
+        const openError = await shell.openPath(resolved.path);
+        if (openError) {
+            return { success: false, error: "Failed to open the local music folder." };
+        }
+        return { success: true };
+    } catch {
+        return { success: false, error: "Failed to open the local music folder." };
     }
 }

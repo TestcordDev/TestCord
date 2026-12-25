@@ -35,10 +35,10 @@ export const MARKETPLACE_CATALOG: MarketplaceCatalogItem[] = [
     {
         id: "music-controls",
         name: "Music Controls",
-        description: "Control Spotify, Tidal, Strawberry & Cider playback and display synced lyrics in the user area.",
+        description: "Control Spotify, Tidal, Strawberry, Cider & local audio playback and display synced lyrics in the user area.",
         authors: [Devs.Ven, Devs.afn, Devs.KraXen72, Devs.Av32000, Devs.nin0dev, Devs.thororen, EquicordDevs.vmohammad, Devs.Joona, TestcordDevs.x2b],
-        version: "2.2.0",
-        tags: ["Media", "Audio", "Spotify", "Tidal", "Strawberry", "Cider", "Apple Music"],
+        version: "2.3.0",
+        tags: ["Media", "Audio", "Spotify", "Tidal", "Strawberry", "Cider", "Apple Music", "Local"],
         category: "audio",
         isBuiltin: true,
         factory: () => musicControlsModule,

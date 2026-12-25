@@ -4144,7 +4144,7 @@ export default definePlugin({
     description: "Customize the layout, style, and visibility of panel and call buttons, and manage user area modules.",
     authors: [TestcordDevs.deracul, TestcordDevs.Aviv, TestcordDevs.x2b, TestcordDevs.sirphantom89],
     tags: ["Utility", "Customisation"],
-    dependencies: ["UserSettingsAPI", "UserAreaAPI"],
+    dependencies: ["UserSettingsAPI", "UserAreaAPI", "HeaderBarAPI"],
     settings,
     settingsAboutComponent: () => (
         <Button

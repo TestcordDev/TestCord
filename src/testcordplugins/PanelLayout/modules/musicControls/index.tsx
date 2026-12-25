@@ -12,6 +12,7 @@ import { Card } from "@components/Card";
 import ErrorBoundary from "@components/ErrorBoundary";
 import { Flex } from "@components/Flex";
 import { FormSwitch } from "@components/FormSwitch";
+import { FolderIcon } from "@components/Icons";
 import { Paragraph } from "@components/Paragraph";
 import { Devs, EquicordDevs, TestcordDevs } from "@utils/constants";
 import type { RenderModalProps } from "@vencord/discord-types";
@@ -25,6 +26,11 @@ import { clearPlaybackConnection as clearCiderPlaybackConnection } from "./cider
 import { closeCiderModal, openCiderModal } from "./cider/Player";
 import { configureCiderPresence, startCiderPresence, stopCiderPresence } from "./cider/presence";
 import { Input } from "./Input";
+import { LocalAudioStore, stopLocalAudioStore } from "./local/LocalAudioStore";
+import { clearLocalLyricsCache, LocalLyrics } from "./local/LocalLyrics";
+import { closeLocalMusicModal, openLocalMusicModal } from "./local/LocalMusicModal";
+import { LocalPlayer, syncLocalHeaderBarButton } from "./local/LocalPlayer";
+import { startLocalPresence, stopLocalPresence } from "./local/presence";
 import { settings, toggleBetterSpotifyControls, toggleHoverControls } from "./settings";
 import { clearLyricsCache, migrateOldLyrics } from "./spotify/lyrics/api";
 import { SpotifyLyrics } from "./spotify/lyrics/components/lyrics";
@@ -59,7 +65,7 @@ export function resetCtrlState() {
 
 function updatePlayerCtrlState() {
     const isCtrlActive = isToggled !== isCtrlHeld;
-    const players = document.querySelectorAll("#vc-spotify-player, #eq-tdl-player, #eq-strawberry-player, #vc-cider-player");
+    const players = document.querySelectorAll("#vc-spotify-player, #eq-tdl-player, #eq-strawberry-player, #vc-cider-player, #vc-local-player");
     players.forEach(player => {
         if (isCtrlActive) {
             player.classList.add("vc-ctrl-active");
@@ -142,6 +148,10 @@ export async function startMusicControls() {
     if (settings.store.ciderRichPresence) {
         startCiderPresence(settings.store.ciderSharePresenceLyrics);
     }
+    syncLocalHeaderBarButton(settings.store.localHeaderBarButton);
+    if (settings.store.localRichPresence && (settings.store.showLocalControls || settings.store.localHeaderBarButton)) {
+        startLocalPresence();
+    }
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
     window.addEventListener("blur", handleWindowBlur);
@@ -163,6 +173,10 @@ export function stopMusicControls() {
     stopCiderPresence();
     closeCiderModal();
     clearCiderPlaybackConnection();
+    syncLocalHeaderBarButton(false);
+    stopLocalPresence();
+    closeLocalMusicModal();
+    stopLocalAudioStore();
 }
 
 export const musicControlsPatches = [
@@ -202,6 +216,8 @@ export function MusicControlsComponent({ isPreview }: { isPreview: boolean; }) {
         showStrawberryLyrics,
         showCiderControls,
         showCiderLyrics,
+        showLocalControls,
+        showLocalLyrics,
         lyricsPosition
     } = settings.use([
         "showTidalControls",
@@ -212,6 +228,8 @@ export function MusicControlsComponent({ isPreview }: { isPreview: boolean; }) {
         "showStrawberryLyrics",
         "showCiderControls",
         "showCiderLyrics",
+        "showLocalControls",
+        "showLocalLyrics",
         "lyricsPosition",
     ]);
 
@@ -235,6 +253,10 @@ export function MusicControlsComponent({ isPreview }: { isPreview: boolean; }) {
                 {showCiderLyrics && lyricsPosition === "above" && <CiderLyrics />}
                 {showCiderControls && <CiderPlayer />}
                 {showCiderLyrics && lyricsPosition === "below" && <CiderLyrics />}
+
+                {showLocalLyrics && lyricsPosition === "above" && <LocalLyrics />}
+                {showLocalControls && <LocalPlayer />}
+                {showLocalLyrics && lyricsPosition === "below" && <LocalLyrics />}
 
                 {showSpotifyLyrics && lyricsPosition === "above" && <SpotifyLyrics />}
                 {showSpotifyControls && <SpotifyPlayer fiveMinuteHide={settings.store.fiveMinuteHide} isPreview={isPreview} />}
@@ -265,6 +287,12 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
         "ciderFollowLyrics",
         "ciderRichPresence",
         "ciderSharePresenceLyrics",
+        "showLocalControls",
+        "localShowWhenIdle",
+        "showLocalLyrics",
+        "localHeaderBarButton",
+        "localRichPresence",
+        "localMusicFolder",
         "hoverControls",
         "lyricsPosition",
         "lyricsProvider",
@@ -276,7 +304,7 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
         "fiveMinuteHide",
     ]);
 
-    const [tab, setTab] = useState<"spotify" | "tidal" | "strawberry" | "cider" | "lyrics">("spotify");
+    const [tab, setTab] = useState<"spotify" | "tidal" | "strawberry" | "cider" | "local" | "lyrics">("spotify");
     const handleClose = () => (modalProps?.onClose ?? onClose)?.();
     const [, forceUpdate] = React.useReducer(x => x + 1, 0);
     const [sliderKey, setSliderKey] = useState(0);
@@ -333,6 +361,12 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
                     className={`vc-pl-subtab ${tab === "cider" ? "active" : ""}`}
                 >
                     Cider
+                </div>
+                <div
+                    onClick={() => setTab("local")}
+                    className={`vc-pl-subtab ${tab === "local" ? "active" : ""}`}
+                >
+                    Local
                 </div>
                 <div
                     onClick={() => setTab("lyrics")}
@@ -576,6 +610,116 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
                     </div>
                 )}
 
+                {tab === "local" && (
+                    <div style={{ display: "grid", gap: "10px" }}>
+                        <Card variant="primary">
+                            <FormSwitch
+                                title="Show Local Music Controls"
+                                description="Play local audio files directly inside Discord from the user panel without an external app."
+                                value={s.showLocalControls}
+                                onChange={v => {
+                                    settings.store.showLocalControls = v;
+                                    if (v && settings.store.localRichPresence) startLocalPresence();
+                                    forceUpdate();
+                                }}
+                            />
+                            <FormSwitch
+                                title="Show Player When Idle"
+                                description="Keep a compact Local Music bar in the user panel when stopped so you can start playback or open the folder anytime."
+                                value={s.localShowWhenIdle}
+                                onChange={v => { settings.store.localShowWhenIdle = v; forceUpdate(); }}
+                            />
+                            <FormSwitch
+                                title="Show Local Synced Lyrics"
+                                description={'Fetch synchronized LRCLIB lyrics for local tracks named in the "Artist - Title" format.'}
+                                value={s.showLocalLyrics}
+                                onChange={v => { settings.store.showLocalLyrics = v; forceUpdate(); }}
+                            />
+                            <FormSwitch
+                                title="Header Bar Quick-Player Button"
+                                description="Add a toolbar button in Discord's top header bar with a quick-access player popout and track picker."
+                                value={s.localHeaderBarButton}
+                                onChange={v => {
+                                    settings.store.localHeaderBarButton = v;
+                                    syncLocalHeaderBarButton(v);
+                                    if (v && settings.store.localRichPresence) startLocalPresence();
+                                    forceUpdate();
+                                }}
+                            />
+                            <FormSwitch
+                                title="Discord Rich Presence"
+                                description="Show the currently playing local song as a Listening Rich Presence activity with live timestamps."
+                                value={s.localRichPresence}
+                                onChange={v => {
+                                    settings.store.localRichPresence = v;
+                                    if (v) startLocalPresence();
+                                    else stopLocalPresence();
+                                    forceUpdate();
+                                }}
+                            />
+                            <div style={{ padding: "10px 0" }}>
+                                <Paragraph style={{ fontSize: "12px", color: "var(--text-muted)", marginBottom: "4px" }}>
+                                    Custom Music Folder Path (optional, defaults to EasyMusic folder):
+                                </Paragraph>
+                                <Input
+                                    placeholder="Leave empty to use default userData/EasyMusic folder"
+                                    initialValue={s.localMusicFolder ?? ""}
+                                    onChange={v => {
+                                        settings.store.localMusicFolder = v;
+                                        void LocalAudioStore.refreshSongs();
+                                        forceUpdate();
+                                    }}
+                                />
+                            </div>
+                            <Flex gap={8} style={{ paddingTop: "8px", flexWrap: "wrap" }}>
+                                <Button
+                                    variant="primary"
+                                    size="small"
+                                    onClick={openLocalMusicModal}
+                                >
+                                    Open Local Player &amp; Library
+                                </Button>
+                                <Button
+                                    variant="secondary"
+                                    size="small"
+                                    onClick={() => {
+                                        void LocalAudioStore.openFolder().then(err => {
+                                            if (err) showToast(err, Toasts.Type.FAILURE);
+                                        });
+                                    }}
+                                >
+                                    <Flex alignItems="center" gap={6}>
+                                        <FolderIcon width={14} height={14} />
+                                        <span>Open Music Folder</span>
+                                    </Flex>
+                                </Button>
+                                <Button
+                                    variant="secondary"
+                                    size="small"
+                                    onClick={() => {
+                                        void LocalAudioStore.refreshSongs().then(() => {
+                                            showToast(`Found ${LocalAudioStore.songs.length} local tracks`, Toasts.Type.SUCCESS);
+                                        });
+                                    }}
+                                >
+                                    Refresh Songs
+                                </Button>
+                            </Flex>
+                        </Card>
+                        <Card variant="primary">
+                            <Paragraph style={{ fontSize: "12px", lineHeight: "1.5em", color: "var(--text-muted)" }}>
+                                <strong>How Local Music Playback Works:</strong>
+                                <br />
+                                • Supported formats: <code>.mp3</code>, <code>.wav</code>, <code>.ogg</code>, <code>.flac</code>, <code>.m4a</code>, <code>.aac</code>, <code>.opus</code>, and <code>.webm</code> (TestCord desktop only).
+                                <br />
+                                • By default, songs are loaded from your existing <code>EasyMusic</code> folder under Discord's <code>userData</code> directory, or any absolute directory set above.
+                                <br />
+                                • Name files as <code>Artist - Title.mp3</code> to populate artist metadata for Discord Rich Presence and LRCLIB synced lyrics.
+                            </Paragraph>
+                        </Card>
+                    </div>
+                )}
+
                 {tab === "lyrics" && (
                     <div style={{ display: "grid", gap: "10px" }}>
                         <Card variant="primary">
@@ -715,6 +859,7 @@ export function MusicControlsSettingsModal({ modalProps, onClose }: { modalProps
                                     onClick={() => {
                                         clearLyricsCache();
                                         clearCiderLyricsCache();
+                                        clearLocalLyricsCache();
                                         refreshSpotifyLyrics();
                                         showToast("Lyrics cache purged", Toasts.Type.SUCCESS);
                                         forceUpdate();
@@ -738,10 +883,10 @@ export function openMusicControlsSettings() {
 export const musicControlsModule: Omit<UserAreaModule, "order" | "enabled"> = {
     id: "music-controls",
     name: "Music Controls",
-    description: "Spotify, Tidal, Strawberry & Cider playback controls, song progress, and synced lyrics right in your user panel.",
+    description: "Spotify, Tidal, Strawberry, Cider & local audio playback controls, song progress, and synced lyrics right in your user panel.",
     authors: [Devs.Ven, Devs.afn, Devs.KraXen72, Devs.Av32000, Devs.nin0dev, Devs.thororen, EquicordDevs.vmohammad, Devs.Joona, TestcordDevs.x2b],
-    version: "2.2.0",
-    tags: ["Media", "Audio", "Spotify", "Tidal", "Strawberry", "Cider", "Apple Music"],
+    version: "2.3.0",
+    tags: ["Media", "Audio", "Spotify", "Tidal", "Strawberry", "Cider", "Apple Music", "Local"],
     position: "above",
     render: () => <MusicControlsComponent isPreview={false} />,
     onEnable: startMusicControls,
@@ -752,6 +897,9 @@ export const musicControlsModule: Omit<UserAreaModule, "order" | "enabled"> = {
 export { settings };
 export type { Track as CiderTrack } from "./cider/api";
 export { openCiderModal } from "./cider/Player";
+export type { LocalTrack } from "./local/LocalAudioStore";
+export { LocalAudioStore } from "./local/LocalAudioStore";
+export { openLocalMusicModal } from "./local/LocalMusicModal";
 export type { Track as SpotifyTrack } from "./spotify/SpotifyStore";
 export { SpotifyStore } from "./spotify/SpotifyStore";
 export type { StrawberryTrack } from "./strawberry/StrawberryStore";

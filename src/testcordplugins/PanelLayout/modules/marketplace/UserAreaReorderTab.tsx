@@ -15,6 +15,7 @@ import {
 } from "@components/Icons";
 import { Switch } from "@components/Switch";
 import { iconsModule } from "@equicordplugins/_core/concatenatedModules";
+import { SYM_LAZY_CACHED } from "@utils/lazy";
 import { filters, find } from "@webpack";
 import {
     Alerts,
@@ -97,7 +98,7 @@ import {
     SettingsGearIcon,
     VsCodeIcon,
 } from "../icons";
-import { MusicControlsComponent, SpotifyStore } from "../musicControls";
+import { LocalAudioStore, MusicControlsComponent, SpotifyStore } from "../musicControls";
 import {
     getPanelLayoutPlainSettings,
     getUserAreaOrder,
@@ -760,7 +761,7 @@ function IdleMusicControlsPreview() {
                         Music Controls
                     </div>
                     <div style={{ fontSize: "11px", color: "var(--text-muted, #949ba4)", lineHeight: 1.2, marginTop: "2px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                        No track playing (Spotify / Tidal)
+                        No track playing (Spotify / Tidal / Local)
                     </div>
                 </div>
             </div>
@@ -782,7 +783,8 @@ function LiveModuleBlock({ item }: { item: UserAreaReorderItem; }) {
     }
 
     if (moduleId === "music-controls") {
-        const hasTrack = Boolean(SpotifyStore?.track);
+        const localStore = LocalAudioStore[SYM_LAZY_CACHED];
+        const hasTrack = Boolean(SpotifyStore?.track) || Boolean(localStore && !localStore.isStopped && localStore.track);
         if (hasTrack) {
             return (
                 <ErrorBoundary fallback={() => <IdleMusicControlsPreview />}>

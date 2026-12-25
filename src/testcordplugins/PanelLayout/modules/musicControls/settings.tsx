@@ -18,6 +18,7 @@ import { MaskedLink, Select, showToast, TextInput, Toasts } from "@webpack/commo
 import { defineModuleSettings } from "../moduleSettings";
 import { clearCiderLyricsCache } from "./cider/lyricsCache";
 import hoverOnlyStyle from "./hoverOnly.css?managed";
+import { clearLocalLyricsCache } from "./local/LocalLyrics";
 import betterSpotifyControlsStyle from "./spotify/betterSpotifyControls.css?managed";
 import { clearLyricsCache, removeTranslations } from "./spotify/lyrics/api";
 import languages from "./spotify/lyrics/providers/translator/languages";
@@ -31,7 +32,7 @@ const sliderOptions = {
 export function toggleHoverControls(value: boolean) {
     (value ? enableStyle : disableStyle)(hoverOnlyStyle);
     if (!value) {
-        document.querySelectorAll("#vc-spotify-player, #eq-tdl-player, #eq-strawberry-player, #vc-cider-player").forEach(player => {
+        document.querySelectorAll("#vc-spotify-player, #eq-tdl-player, #eq-strawberry-player, #vc-cider-player, #vc-local-player").forEach(player => {
             player.classList.remove("vc-ctrl-active");
         });
     }
@@ -241,6 +242,7 @@ export const settings = defineModuleSettings("MusicControls", {
                 onClick={() => {
                     clearLyricsCache();
                     clearCiderLyricsCache();
+                    clearLocalLyricsCache();
                     showToast({ text: "Lyrics cache purged", variant: "success" });
                 }}
             >
@@ -404,5 +406,50 @@ export const settings = defineModuleSettings("MusicControls", {
         description: "Include the current synced lyric line in your Discord activity",
         type: OptionType.BOOLEAN,
         default: false,
+    },
+
+    localSectionTitle: {
+        type: OptionType.COMPONENT,
+        component: () => (
+            <section>
+                <HeadingSecondary>Local Music</HeadingSecondary>
+            </section>
+        )
+    },
+    showLocalControls: {
+        description: "Show built-in local audio player controls in the user panel",
+        type: OptionType.BOOLEAN,
+        default: false,
+    },
+    localShowWhenIdle: {
+        description: "Keep a compact Local Music bar visible in the user panel when stopped",
+        type: OptionType.BOOLEAN,
+        default: true,
+    },
+    showLocalLyrics: {
+        description: "Show LRCLIB synced lyrics for local tracks named \"Artist - Title\"",
+        type: OptionType.BOOLEAN,
+        default: false,
+    },
+    localHeaderBarButton: {
+        description: "Show a Local Music quick-player button in the top header bar",
+        type: OptionType.BOOLEAN,
+        default: false,
+    },
+    localRichPresence: {
+        description: "Show the currently playing local song as a Discord Rich Presence activity",
+        type: OptionType.BOOLEAN,
+        default: true,
+    },
+    localMusicFolder: {
+        type: OptionType.STRING,
+        description: "Custom local music folder path (leave blank to use the default EasyMusic folder)",
+        default: "",
+    },
+    localVolume: {
+        type: OptionType.NUMBER,
+        description: "Saved local audio playback volume (0-100)",
+        default: 100,
+        hidden: true,
     }
 });
