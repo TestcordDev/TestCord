@@ -62,9 +62,9 @@
     align-items: center;
     gap: 2px;
     height: 40px;
-    padding: 3px;
+    padding: 4px;
     box-sizing: border-box;
-    border: 1px solid var(--input-border-default);
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm, 8px);
     background-color: var(--input-background-default);
     flex-shrink: 0;
@@ -73,8 +73,9 @@
 .vc-plugins-state-btn {
     height: 100%;
     padding: 0 11px;
-    border: none;
-    border-radius: calc(var(--radius-sm, 8px) - 3px);
+    box-sizing: border-box;
+    border: 1px solid transparent;
+    border-radius: var(--radius-xs, 4px);
     background: transparent;
     color: var(--interactive-text-default, var(--text-subtle));
     font-family: var(--font-primary);
@@ -82,19 +83,21 @@
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition: background-color 0.12s ease, color 0.12s ease;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
 .vc-plugins-state-btn:hover {
-    background-color: var(--background-mod-subtle);
+    background-color: var(--interactive-background-hover, var(--background-mod-subtle));
     color: var(--interactive-text-hover, var(--text-strong));
 }
 
 .vc-plugins-state-btn-active,
 .vc-plugins-state-btn-active:hover {
-    background-color: var(--control-primary-background-default, var(--brand-500));
-    color: var(--control-primary-text-default, var(--white-500));
+    background-color: var(--background-surface-highest, var(--background-mod-strong));
+    border-color: var(--border-subtle);
+    color: var(--interactive-text-active, var(--text-strong));
     font-weight: 600;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
 }
 
 .vc-plugins-fav-wrap {
@@ -111,56 +114,69 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    border: 1px solid var(--input-border-default);
+    border: 1px solid var(--control-secondary-border-default);
     border-radius: var(--radius-sm, 8px);
-    background-color: var(--input-background-default);
-    color: var(--icon-subtle);
+    background-color: var(--control-secondary-background-default);
+    color: var(--control-icon-only-icon-default, var(--icon-subtle));
     cursor: pointer;
-    transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+    transition: border-color 0.15s ease-out, background-color 0.15s ease-out, color 0.15s ease-out;
 }
 
 .vc-plugins-fav-toggle:hover {
-    background-color: var(--background-mod-subtle);
-    border-color: var(--border-normal);
-    color: var(--icon-strong);
+    background-color: var(--control-secondary-background-hover);
+    border-color: var(--control-secondary-border-hover);
+    color: var(--control-secondary-icon-hover, var(--icon-strong));
 }
 
-.vc-plugins-fav-toggle-active,
+.vc-plugins-fav-toggle-active {
+    background-color: var(--control-secondary-background-active);
+    border-color: var(--border-subtle);
+    color: var(--yellow-300, var(--text-status-idle));
+}
+
 .vc-plugins-fav-toggle-active:hover {
-    background-color: color-mix(in srgb, var(--brand-500) 18%, var(--input-background-default));
-    border-color: var(--brand-500);
-    color: var(--control-brand-foreground, var(--text-brand));
+    background-color: var(--control-secondary-background-active);
+    border-color: var(--border-normal);
+    color: var(--yellow-300, var(--text-status-idle));
 }
 
 .vc-plugins-filter-toggle {
     height: 40px;
-    padding: 0 12px;
+    padding: 0 14px;
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     flex-shrink: 0;
-    border: 1px solid var(--input-border-default);
+    border: 1px solid var(--control-secondary-border-default);
     border-radius: var(--radius-sm, 8px);
-    background-color: var(--input-background-default);
-    color: var(--input-text-default, var(--text-default));
+    background-color: var(--control-secondary-background-default);
+    color: var(--control-secondary-text-default, var(--text-strong));
     font-family: var(--font-primary);
     font-size: 14px;
     font-weight: 500;
     cursor: pointer;
     user-select: none;
-    transition: border-color 0.12s ease, background-color 0.12s ease;
+    transition: border-color 0.15s ease-out, background-color 0.15s ease-out, color 0.15s ease-out;
 }
 
 .vc-plugins-filter-toggle:hover {
-    background-color: var(--background-mod-subtle);
-    border-color: var(--border-normal);
+    background-color: var(--control-secondary-background-hover);
+    border-color: var(--control-secondary-border-hover);
+    color: var(--control-secondary-text-hover, var(--text-strong));
 }
 
 .vc-plugins-filter-toggle-open,
 .vc-plugins-filter-toggle-active {
-    border-color: var(--input-border-active, var(--brand-500));
-    background-color: color-mix(in srgb, var(--brand-500) 12%, var(--input-background-default));
+    background-color: var(--control-secondary-background-active);
+    border-color: var(--border-subtle);
+    color: var(--control-secondary-text-active, var(--text-strong));
+}
+
+.vc-plugins-filter-toggle-open:hover,
+.vc-plugins-filter-toggle-active:hover {
+    background-color: var(--control-secondary-background-active);
+    border-color: var(--border-normal);
 }
 
 .vc-plugins-filter-badge {
@@ -171,8 +187,8 @@
     height: 18px;
     padding: 0 5px;
     border-radius: 999px;
-    background-color: var(--control-primary-background-default, var(--brand-500));
-    color: var(--control-primary-text-default, var(--white-500));
+    background-color: var(--badge-common-background, var(--background-mod-strong));
+    color: var(--text-strong);
     font-size: 11px;
     font-weight: 700;
     line-height: 1;
@@ -481,9 +497,9 @@
 }
 
 .vc-plugins-card-tag-selected {
-    border-color: var(--brand-500);
-    color: var(--brand-500);
-    background-color: var(--background-modifier-selected);
+    border-color: var(--border-strong);
+    color: var(--text-strong);
+    background-color: var(--interactive-background-selected, var(--background-mod-strong));
 }
 
 .vc-plugins-card-stability {
@@ -534,54 +550,40 @@
 
 .vc-plugins-filter-panel {
     margin-bottom: 10px;
-    padding: 12px;
+    padding: 12px 14px 14px;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm, 8px);
     background-color: var(--background-surface-high);
-    box-shadow: var(--elevation-low);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 14px;
     animation: vc-plugins-menu-slide-down 0.16s ease;
 }
 
-.vc-plugins-filter-tabs {
+.vc-plugins-filter-panel-header {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    padding-bottom: 10px;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
     border-bottom: 1px solid var(--border-subtle);
-    flex-wrap: wrap;
+}
+
+.vc-plugins-filter-tabs {
+    border-bottom: none !important; /* panel header provides full-width divider */
+    gap: 20px;
 }
 
 .vc-plugins-filter-tab {
-    height: 30px;
-    padding: 0 10px;
-    border: 1px solid transparent;
-    border-radius: calc(var(--radius-sm, 8px) - 2px);
-    background: transparent;
-    color: var(--interactive-text-default, var(--text-subtle));
-    font-family: var(--font-primary);
-    font-size: 13px;
+    margin-left: 0 !important; /* flex gap handles spacing cleanly */
+    padding: 2px 0 10px !important; /* compact height inside filter drawer */
+    font-size: 14px;
     font-weight: 500;
+}
+
+.vc-plugins-filter-tab-inner {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    cursor: pointer;
-    transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
-}
-
-.vc-plugins-filter-tab:hover {
-    background-color: var(--background-mod-subtle);
-    color: var(--interactive-text-hover, var(--text-strong));
-}
-
-.vc-plugins-filter-tab-active,
-.vc-plugins-filter-tab-active:hover {
-    background-color: var(--background-mod-normal);
-    border-color: var(--border-subtle);
-    color: var(--interactive-text-active, var(--text-strong));
-    font-weight: 600;
 }
 
 .vc-plugins-filter-tab-count {
@@ -592,20 +594,15 @@
     height: 17px;
     padding: 0 5px;
     border-radius: 999px;
-    background-color: var(--background-mod-subtle);
-    color: var(--text-muted);
+    background-color: var(--badge-secondary-background, var(--background-mod-normal));
+    color: var(--badge-secondary-text, var(--text-strong));
     font-size: 11px;
     font-weight: 600;
     line-height: 1;
 }
 
-.vc-plugins-filter-tab-active .vc-plugins-filter-tab-count {
-    background-color: var(--control-primary-background-default, var(--brand-500));
-    color: var(--control-primary-text-default, var(--white-500));
-}
-
 .vc-plugins-filter-panel-summary {
-    margin-left: auto;
+    padding-bottom: 10px;
     font-size: 12px;
     color: var(--text-muted);
     white-space: nowrap;
@@ -614,7 +611,7 @@
 .vc-plugins-filter-general {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+    gap: 16px;
 }
 
 .vc-plugins-filter-group {
@@ -629,21 +626,11 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--text-muted);
-}
-
-.vc-plugins-filter-logic-tag {
-    padding: 1px 6px;
-    border-radius: var(--radius-xs, 4px);
-    background-color: var(--background-mod-subtle);
-    color: var(--text-subtle);
-    font-size: 10px;
-    font-weight: 600;
     letter-spacing: 0.02em;
+    color: var(--text-muted);
 }
 
 .vc-plugins-filter-pills {
@@ -653,42 +640,47 @@
 }
 
 .vc-plugins-filter-pill {
-    height: 28px;
+    height: 30px;
     padding: 0 10px;
     box-sizing: border-box;
-    border: 1px solid var(--border-subtle);
-    border-radius: 999px;
-    background-color: var(--control-secondary-background-default, var(--background-mod-subtle));
-    color: var(--text-default);
+    border: 1px solid var(--control-secondary-border-default);
+    border-radius: calc(var(--radius-sm, 8px) - 2px);
+    background-color: var(--control-secondary-background-default);
+    color: var(--control-secondary-text-default, var(--text-default));
     font-family: var(--font-primary);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     cursor: pointer;
     white-space: nowrap;
-    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    transition: background-color 0.15s ease-out, border-color 0.15s ease-out, color 0.15s ease-out;
 }
 
 .vc-plugins-filter-pill:hover {
-    background-color: var(--control-secondary-background-hover, var(--background-mod-normal));
-    border-color: var(--border-normal);
-    color: var(--text-strong);
+    background-color: var(--control-secondary-background-hover);
+    border-color: var(--control-secondary-border-hover);
+    color: var(--control-secondary-text-hover, var(--text-strong));
 }
 
 .vc-plugins-filter-pill-tag {
-    border-radius: calc(var(--radius-sm, 8px) - 2px);
-    height: 26px;
+    height: 28px;
     padding: 0 9px;
+    font-size: 12px;
 }
 
 .vc-plugins-filter-pill-active,
 .vc-plugins-filter-pill-active:hover {
-    background-color: color-mix(in srgb, var(--brand-500) 18%, transparent);
-    border-color: var(--brand-500);
-    color: var(--control-brand-foreground, var(--text-brand));
+    background-color: var(--control-secondary-background-active);
+    border-color: var(--border-normal);
+    color: var(--text-strong);
     font-weight: 600;
+}
+
+.vc-plugins-filter-pill-check {
+    flex-shrink: 0;
+    color: var(--icon-strong);
 }
 
 .vc-plugins-filter-pill-count {
@@ -698,8 +690,7 @@
 }
 
 .vc-plugins-filter-pill-active .vc-plugins-filter-pill-count {
-    color: inherit;
-    opacity: 0.85;
+    color: var(--text-subtle);
 }
 
 .vc-plugins-filter-subpane {
@@ -729,10 +720,13 @@
 .vc-plugins-author-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    gap: 2px;
     max-height: 220px;
     overflow-y: auto;
-    padding-right: 2px;
+    padding: 4px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm, 8px);
+    background-color: var(--background-base-low);
 }
 
 .vc-plugins-author-grid::-webkit-scrollbar {
@@ -753,28 +747,26 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 9px;
-    border: 1px solid var(--border-subtle);
-    border-radius: calc(var(--radius-sm, 8px) - 2px);
-    background-color: var(--background-base-low);
-    color: var(--text-default);
+    padding: 6px 8px;
+    border-radius: var(--radius-xs, 4px);
+    background: transparent;
+    color: var(--interactive-text-default, var(--text-default));
     font-size: 13px;
     cursor: pointer;
     min-width: 0;
     user-select: none;
-    transition: background-color 0.12s ease, border-color 0.12s ease;
+    transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 .vc-plugins-author-row:hover {
-    background-color: var(--background-mod-subtle);
-    border-color: var(--border-normal);
+    background-color: var(--interactive-background-hover, var(--background-mod-subtle));
+    color: var(--interactive-text-hover, var(--text-strong));
 }
 
 .vc-plugins-author-row-active,
 .vc-plugins-author-row-active:hover {
-    background-color: color-mix(in srgb, var(--brand-500) 16%, var(--background-base-low));
-    border-color: var(--brand-500);
-    color: var(--text-strong);
+    background-color: var(--interactive-background-selected, var(--background-mod-strong));
+    color: var(--interactive-text-active, var(--text-strong));
 }
 
 .vc-plugins-author-row-name {
@@ -791,9 +783,25 @@
     font-weight: 500;
 }
 
+.vc-plugins-author-row-active .vc-plugins-author-name-text {
+    font-weight: 600;
+}
+
 .vc-plugins-author-category {
     font-size: 11px;
     color: var(--text-muted);
+    flex-shrink: 0;
+}
+
+.vc-plugins-author-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.vc-plugins-author-row-check {
+    color: var(--icon-strong);
     flex-shrink: 0;
 }
 
@@ -811,14 +819,14 @@
 }
 
 .vc-plugins-author-gh-link:hover {
-    background-color: var(--background-mod-normal);
-    color: var(--text-link);
+    background-color: var(--control-icon-only-background-hover, var(--background-mod-normal));
+    color: var(--icon-strong);
 }
 
 .vc-plugins-filter-empty {
     font-size: 13px;
     color: var(--text-muted);
-    padding: 4px 2px;
+    padding: 6px 8px;
 }
 
 .vc-plugins-active-chips {
@@ -833,12 +841,12 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 999px;
-    border: 1px solid color-mix(in srgb, var(--brand-500) 45%, transparent);
-    background-color: color-mix(in srgb, var(--brand-500) 15%, transparent);
-    color: var(--text-default);
+    height: 26px;
+    padding: 0 6px 0 8px;
+    border-radius: calc(var(--radius-sm, 8px) - 2px);
+    border: 1px solid var(--control-secondary-border-default);
+    background-color: var(--control-secondary-background-default);
+    color: var(--control-secondary-text-default, var(--text-default));
     font-size: 12px;
     font-weight: 500;
     line-height: 1;
@@ -852,31 +860,35 @@
 .vc-plugins-active-chip-gh {
     display: inline-flex;
     align-items: center;
-    color: var(--text-link);
-    padding: 0 3px;
-    border-left: 1px solid color-mix(in srgb, var(--brand-500) 35%, transparent);
-    border-right: 1px solid color-mix(in srgb, var(--brand-500) 35%, transparent);
+    color: var(--icon-subtle);
+    padding: 0 4px;
+    border-left: 1px solid var(--border-subtle);
+    border-right: 1px solid var(--border-subtle);
     text-decoration: none;
+    transition: color 0.12s ease;
 }
 
 .vc-plugins-active-chip-gh:hover {
-    opacity: 0.85;
+    color: var(--icon-strong);
 }
 
 .vc-plugins-active-chip-remove {
-    padding: 0 2px;
+    width: 18px;
+    height: 18px;
+    padding: 0;
     border: none;
+    border-radius: var(--radius-xs, 4px);
     background: transparent;
     color: var(--icon-subtle);
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 1;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 .vc-plugins-active-chip-remove:hover {
+    background-color: var(--control-icon-only-background-hover, var(--background-mod-normal));
     color: var(--icon-strong);
 }
 
@@ -907,7 +919,7 @@
 .vc-plugins-author-row:focus-visible,
 .vc-plugins-active-chip-remove:focus-visible,
 .vc-plugins-filter-clear-link:focus-visible {
-    outline: 2px solid var(--input-border-active, var(--brand-500));
+    outline: 2px solid var(--border-focus);
     outline-offset: 1px;
 }
 
