@@ -4,9 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { ApplicationCommandInputType, ApplicationCommandOptionType, sendBotMessage } from "@api/Commands";
+import { ApplicationCommandInputType, ApplicationCommandOptionType, findOption, sendBotMessage } from "@api/Commands";
+import { plugins } from "@api/PluginManager";
 import { BaseText } from "@components/BaseText";
 import ErrorBoundary from "@components/ErrorBoundary";
+import { openPluginModal } from "@components/settings";
 import { EquicordDevs } from "@utils/constants";
 import { classNameFactory } from "@utils/css";
 import { classes } from "@utils/misc";
@@ -17,28 +19,41 @@ import { findCssClassesLazy } from "@webpack";
 import { Clickable, useState } from "@webpack/common";
 
 import {
-    buildDsaBrowseUrl,
+    buildCordCatUrl,
+    buildProfileLookupUrl,
     fetchActiveWarnings,
     getActionTags,
     getActiveRestrictionLabels,
-    getDsaActionBrowseUrl,
-    invalidateWarnings,
-    openLookupWindow,
+    hasCustomDsaBrowseUrl,
+    isLikelyTruncatedCordCatKey,
     resolveDsaSearchId
 } from "./api";
 import { settings } from "./settings";
 import managedStyle from "./style.css?managed";
 import type { BreachRecord, CordCatUserInfo, DsaAction } from "./types";
 
+const API_KEY_SETTINGS = ["cordCatApiKey"] as const;
+const LOOKUP_SETTINGS = ["cordCatApiKey", "dsaBrowseBaseUrl"] as const;
+
 function ApiKeyNotice() {
-    const hasKey = settings.store.cordCatApiKey.trim().length > 0;
+    const { cordCatApiKey } = settings.use(API_KEY_SETTINGS);
+    const trimmed = cordCatApiKey.trim();
+
+    let message: string;
+    if (!trimmed) {
+        message = "A CordCat API key is required for DSA lookups. Create a free account at https://cord.cat/dashboard, then paste your key below.";
+    } else if (cordCatApiKey !== trimmed) {
+        message = "Your saved CordCat API key has leading or trailing spaces. Remove the extra spaces and check the full key at https://cord.cat/dashboard.";
+    } else if (isLikelyTruncatedCordCatKey(trimmed)) {
+        message = "Your saved CordCat API key appears truncated because its hex length is odd. Copy the full key again from https://cord.cat/dashboard.";
+    } else {
+        message = "API key is set. Lookups should work.";
+    }
 
     return (
         <div className={cl("settings-notice")}>
             <BaseText size="sm" weight="medium" defaultColor={false}>
-                {hasKey
-                    ? "API key is set. Lookups should work."
-                    : "A CordCat API key is required for DSA lookups. Create a free account at https://api.cord.cat to get one, then paste it below."}
+                {message}
             </BaseText>
         </div>
     );
@@ -47,13 +62,6 @@ function ApiKeyNotice() {
 const cl = classNameFactory("vc-dsa-warnings-");
 const DMSideBarClasses = findCssClassesLazy("widgetPreviews");
 const MAX_VISIBLE_CARDS = 4;
-function getColorBrightness(color: number) {
-    const red = (color >> 16) & 0xff;
-    const green = (color >> 8) & 0xff;
-    const blue = color & 0xff;
-
-    return (red * 299 + green * 587 + blue * 114) / 1000;
-}
 
 function formatLabel(value: string) {
     return value
@@ -75,11 +83,6 @@ function formatDate(value: string) {
         day: "numeric",
         year: "numeric"
     });
-}
-
-function buildCordCatUrl(parsedId: string) {
-    // Public site, not the API host — browsers can't use api.cord.cat.
-    return `https://cord.cat/${parsedId}`;
 }
 
 function getCardTags(action: DsaAction) {
@@ -205,15 +208,16 @@ const DsaWarningsCollection = ErrorBoundary.wrap(function DsaWarningsCollection(
     user: User;
     isSideBar?: boolean;
 }) {
-    const [refreshKey, setRefreshKey] = useState(0);
+    const { cordCatApiKey, dsaBrowseBaseUrl } = settings.use(LOOKUP_SETTINGS);
     const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
     const [result] = useAwaiter(() => {
         return fetchActiveWarnings(user.id).catch(() => null);
     }, {
-        deps: [user.id, refreshKey],
+        deps: [user.id, cordCatApiKey],
         fallbackValue: null
     });
 
+    const customBrowse = dsaBrowseBaseUrl.trim().length > 0 && hasCustomDsaBrowseUrl();
     const isExpanded = expandedUserId === user.id;
     const isReady = result?.kind === "ready";
     const isUnavailable = result?.kind === "unavailable";
@@ -237,26 +241,16 @@ const DsaWarningsCollection = ErrorBoundary.wrap(function DsaWarningsCollection(
         : isUnavailable
         ? result.error ?? "Service unavailable"
         : "Direct API lookup is currently unavailable";
-    const retryFetch = () => {
-        invalidateWarnings(user.id);
-        setRefreshKey(current => current + 1);
-    };
-    const openCaptchaWindow = async () => {
-        await openLookupWindow(user.id);
-        retryFetch();
-    };
     const visibleActions = isReady && isExpanded ? actions : isReady ? actions.slice(0, MAX_VISIBLE_CARDS) : [];
     const visibleBreaches = isExpanded ? breaches : breaches.slice(0, MAX_VISIBLE_CARDS);
 
     const openDsaLookup = () => {
-        // If all available actions are new records (Actioned ID no longer available from Discord),
-        // searching by user ID will return no results. Instead search by the latest action ID directly.
-        // For old records, search by user ID so existing historical records are displayed.
         const hasOnlyNewActions = actions.length > 0 && actions.every(a => !a.isOldRecord && (a.actionId || a.uuid));
-        const targetUrl = hasOnlyNewActions
-            ? getDsaActionBrowseUrl(actions[0])
-            : buildDsaBrowseUrl(user.id);
+        const targetUrl = buildProfileLookupUrl(user.id, hasOnlyNewActions ? actions[0] : undefined);
         VencordNative.native.openExternal(targetUrl);
+    };
+    const openPluginSettings = () => {
+        openPluginModal(plugins.DsaWarnings);
     };
 
     const content = (
@@ -266,8 +260,14 @@ const DsaWarningsCollection = ErrorBoundary.wrap(function DsaWarningsCollection(
                     <BaseText className={cl("title")} size="md" weight="bold" defaultColor>Active DSA Warnings</BaseText>
                     <BaseText className={cl("count")} size="xs" weight="semibold" defaultColor>{subtitle}</BaseText>
                 </div>
-                <Clickable className={cl("open")} onClick={openDsaLookup} aria-label="Open DSA lookup">
-                    <BaseText className={cl("open")} tag="span" size="xs" weight="bold" defaultColor>Open DSA Lookup</BaseText>
+                <Clickable
+                    className={cl("open")}
+                    onClick={openDsaLookup}
+                    aria-label={customBrowse ? "Open DSA lookup" : "Open profile on CordCat"}
+                >
+                    <BaseText className={cl("open")} tag="span" size="xs" weight="bold" defaultColor>
+                        {customBrowse ? "Open DSA Lookup" : "Open on CordCat"}
+                    </BaseText>
                 </Clickable>
             </div>
 
@@ -291,7 +291,7 @@ const DsaWarningsCollection = ErrorBoundary.wrap(function DsaWarningsCollection(
                         <Clickable
                             className={cl("card")}
                             key={action.uuid}
-                            onClick={() => VencordNative.native.openExternal(getDsaActionBrowseUrl(action))}
+                            onClick={() => VencordNative.native.openExternal(buildProfileLookupUrl(user.id, action))}
                             aria-label={`Open DSA warning ${formatLabel(action.category)}`}
                         >
                             <div className={cl("card-top")}>
@@ -454,8 +454,12 @@ const DsaWarningsCollection = ErrorBoundary.wrap(function DsaWarningsCollection(
                 {isError && (
                     <StatusCard
                         title="Lookup Failed"
-                        message={result.error ?? "The DSA lookup request failed. Click to retry with a local lookup window."}
-                        onClick={openCaptchaWindow}
+                        message={
+                            result.authError
+                                ? `${result.error ?? "CordCat rejected your API key."} Click to open DsaWarnings settings, or use ${customBrowse ? "Open DSA Lookup" : "Open on CordCat"} above to view this profile in your browser.`
+                                : result.error ?? "The DSA lookup request failed. Click to view this profile on CordCat."
+                        }
+                        onClick={result.authError ? openPluginSettings : openDsaLookup}
                     />
                 )}
             </div>
@@ -502,12 +506,16 @@ export default definePlugin({
                 }
             ],
             execute: async (args, ctx) => {
-                const rawInput = args.find(a => a.name === "id")?.value as string | undefined;
+                const rawInput = findOption<string>(args, "id");
                 const searchId = rawInput ? resolveDsaSearchId(rawInput) : undefined;
-                const targetUrl = searchId ? buildDsaBrowseUrl(searchId) : `${settings.store.dsaBrowseBaseUrl}/browse`;
+                const targetUrl = searchId
+                    ? buildProfileLookupUrl(searchId)
+                    : hasCustomDsaBrowseUrl()
+                        ? `${settings.store.dsaBrowseBaseUrl.trim().replace(/\/+$/, "")}/browse`
+                        : buildCordCatUrl();
                 VencordNative.native.openExternal(targetUrl);
                 sendBotMessage(ctx.channel.id, {
-                    content: `Opened DSA Lookup for \`${searchId || "all actions"}\`: ${targetUrl}`
+                    content: `Opened lookup for \`${searchId || "all actions"}\`: ${targetUrl}`
                 });
             }
         }

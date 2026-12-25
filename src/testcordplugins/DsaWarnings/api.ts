@@ -30,6 +30,11 @@ const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const Native = VencordNative.pluginHelpers.DsaWarnings as PluginNative<typeof import("./native")> | undefined;
 
 const resultCache = new Map<string, { expiresAt: number; result: DsaLookupResult; }>();
+let cachedApiKey = "";
+
+export function isLikelyTruncatedCordCatKey(key: string) {
+    return key.startsWith("cc_") && /^[0-9a-f]+$/i.test(key.slice(3)) && key.slice(3).length % 2 !== 0;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null;
@@ -223,15 +228,19 @@ export function invalidateWarnings(parsedId?: string) {
     resultCache.clear();
 }
 
+export function buildCordCatUrl(parsedId?: string) {
+    // Public site, not the API host — browsers can't use api.cord.cat.
+    return parsedId ? `https://cord.cat/${encodeURIComponent(parsedId)}` : "https://cord.cat/query";
+}
+
+export function hasCustomDsaBrowseUrl() {
+    const base = settings.store.dsaBrowseBaseUrl.trim().replace(/\/+$/, "");
+    return base.length > 0 && base !== DEFAULT_DSA_BROWSE_BASE_URL;
+}
+
 export function buildDsaBrowseUrl(recordOrId: string, fallbackTargetId?: string) {
-    const searchId = resolveDsaSearchId(recordOrId, fallbackTargetId);
-    const url = new URL(`${settings.store.dsaBrowseBaseUrl}/browse`);
-    if (searchId) {
-        url.searchParams.set("parsedId", searchId);
-    }
-    url.searchParams.set("sort", "applicationDate");
-    url.searchParams.set("order", "desc");
-    return url.toString();
+    const base = settings.store.dsaBrowseBaseUrl.trim() || DEFAULT_DSA_BROWSE_BASE_URL;
+    return buildDsaBrowseUrlString(recordOrId, base, fallbackTargetId);
 }
 
 export function getDsaActionBrowseUrl(action: DsaAction): string {
@@ -244,6 +253,13 @@ export function getDsaActionBrowseUrl(action: DsaAction): string {
         return buildDsaBrowseUrl(action.actionId || action.uuid);
     }
     return buildDsaBrowseUrl(action.searchId || action.parsedId);
+}
+
+export function buildProfileLookupUrl(userId: string, action?: DsaAction): string {
+    if (hasCustomDsaBrowseUrl()) {
+        return action ? getDsaActionBrowseUrl(action) : buildDsaBrowseUrl(userId);
+    }
+    return buildCordCatUrl(userId);
 }
 
 async function readCappedText(response: Response) {
@@ -260,7 +276,8 @@ async function webFetchCordCatQuery(parsedId: string): Promise<NativeCordCatResu
     if (!apiKey) {
         return {
             ok: false,
-            error: "No CordCat API key configured. Open plugin settings and add your API key (get one at https://api.cord.cat)."
+            authError: true,
+            error: "No CordCat API key configured. Open plugin settings and add your key from https://cord.cat/dashboard."
         };
     }
 
@@ -288,13 +305,6 @@ async function webFetchCordCatQuery(parsedId: string): Promise<NativeCordCatResu
         const reason = error instanceof Error ? error.message : String(error);
         return { ok: false, error: `Could not reach CordCat: ${reason}` };
     }
-}
-
-export async function openLookupWindow(parsedId: string) {
-    if (Native?.openCaptchaWindow) return Native.openCaptchaWindow(parsedId);
-
-    VencordNative.native.openExternal(buildDsaBrowseUrl(parsedId));
-    return { ok: true };
 }
 
 function parseReadyResponse(parsedId: string, body: string): DsaLookupResult | null {
@@ -345,6 +355,12 @@ function parseReadyResponse(parsedId: string, body: string): DsaLookupResult | n
 }
 
 export async function fetchActiveWarnings(parsedId: string): Promise<DsaLookupResult> {
+    const currentApiKey = settings.store.cordCatApiKey.trim();
+    if (currentApiKey !== cachedApiKey) {
+        resultCache.clear();
+        cachedApiKey = currentApiKey;
+    }
+
     const cached = resultCache.get(parsedId);
     if (cached && cached.expiresAt > Date.now()) {
         return cached.result;
@@ -355,11 +371,11 @@ export async function fetchActiveWarnings(parsedId: string): Promise<DsaLookupRe
         const nativeResult = await fetchQuery(parsedId);
 
         if (!nativeResult?.ok) {
-            const msg = (nativeResult as any)?.error ?? "Native fetch returned no result";
+            const msg = nativeResult ? nativeResult.error : "Native fetch returned no result.";
             if (!msg.includes("No CordCat API key")) {
                 logger.warn("Native call failed:", msg);
             }
-            return setCache(parsedId, { kind: "error", error: msg });
+            return setCache(parsedId, { kind: "error", error: msg, authError: nativeResult?.authError });
         }
 
         if (nativeResult.status === 503) {
@@ -369,26 +385,12 @@ export async function fetchActiveWarnings(parsedId: string): Promise<DsaLookupRe
         }
 
         if (nativeResult.status === 401 || nativeResult.status === 403) {
-            logger.warn(`CordCat returned ${nativeResult.status}, opening captcha window to authenticate`);
-            try {
-                await openLookupWindow(parsedId);
-            } catch (e) {
-                logger.warn("Failed to open captcha window:", e);
-            }
-            try {
-                const retryResult = await fetchQuery(parsedId);
-                if (retryResult?.ok && retryResult.status >= 200 && retryResult.status < 300) {
-                    const parsed = parseReadyResponse(parsedId, retryResult.body);
-                    if (parsed) return setCache(parsedId, parsed);
-                }
-                const msg = `CordCat returned ${retryResult?.ok ? retryResult.status : "unknown"} after captcha authentication`;
-                logger.warn(msg);
-                return setCache(parsedId, { kind: "error", error: msg });
-            } catch (e) {
-                const msg = `Retry failed after captcha: ${e instanceof Error ? e.message : String(e)}`;
-                logger.warn(msg);
-                return setCache(parsedId, { kind: "error", error: msg });
-            }
+            const hint = isLikelyTruncatedCordCatKey(currentApiKey)
+                ? " Your saved key appears truncated (odd hex length). Copy the full key again from https://cord.cat/dashboard."
+                : " Check or regenerate your key at https://cord.cat/dashboard.";
+            const msg = `CordCat API key was rejected (HTTP ${nativeResult.status}).${hint}`;
+            logger.warn(msg);
+            return setCache(parsedId, { kind: "error", error: msg, authError: true });
         }
 
         if (nativeResult.status < 200 || nativeResult.status >= 300) {

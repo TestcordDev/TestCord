@@ -84,7 +84,7 @@ export type DsaLookupResult =
         breachCount: number;
     }
     | { kind: "unavailable"; error?: string; }
-    | { kind: "error"; error?: string; };
+    | { kind: "error"; error?: string; authError?: boolean; };
 
 export interface NativeCordCatResultOk {
     ok: true;
@@ -95,6 +95,7 @@ export interface NativeCordCatResultOk {
 export interface NativeCordCatResultError {
     ok: false;
     error: string;
+    authError?: boolean;
 }
 
 export type NativeCordCatResult = NativeCordCatResultOk | NativeCordCatResultError;
