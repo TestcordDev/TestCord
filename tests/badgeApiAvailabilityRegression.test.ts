@@ -1018,3 +1018,108 @@ test("priority badge lookups promote users ahead of saturated background lookups
     assert.deepEqual([...batches[2]], [`token-${viewedId}`]);
     assert.equal(encrypted.getCachedEncryptedCustomBadges(viewedId)[0]?.tooltip, "Testcord Owner");
 });
+
+test("failed badge batches requeue instead of being dropped, and forced refresh bypasses circuit backoff", { timeout: 5000 }, async t => {
+    const userId = "223456789012347";
+    let failHandshake = true;
+    let failFirstQuery = true;
+    let queryAttempts = 0;
+    const encrypted = loadEncrypted({
+        MAX_BATCH_HASHES: 20,
+        base64UrlToBytes: () => new Uint8Array(32),
+        computeClientAttestation: async () => "attestation",
+        computeClientBlindToken: async (id: string) => `token-${id}`,
+        decryptUserBadgeBlob: async () => ({ tooltip: "Recovered", badge: "ok.png" }),
+        isValidSnowflake: () => true,
+        randomNonceHex: () => "nonce",
+        sealClientEnvelope: async (_key: unknown, _path: unknown, payload: { type?: string; hashes?: string[]; }) => ({
+            wireBytes: new Uint8Array(),
+            openResponse: async () => {
+                if (payload.type === "init") return { type: "challenge", difficulty: 0 };
+                if (payload.type === "verify") return { type: "session", sessionToken: "session", expiresAt: Date.now() + 600_000 };
+                return { badges: Object.fromEntries((payload.hashes ?? []).map(hash => [hash, ["blob"]])) };
+            }
+        }),
+        solvePowChallenge: async () => "0",
+        toBufferSource: (bytes: Uint8Array) => bytes.buffer
+    }, async (_url: unknown, init?: RequestInit) => {
+        const isQuery = !!init?.headers && "X-Session-Token" in init.headers;
+        if (!isQuery) {
+            return failHandshake
+                ? { ok: false, status: 503, arrayBuffer: async () => new ArrayBuffer(0) }
+                : { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) };
+        }
+        queryAttempts++;
+        if (failFirstQuery) {
+            failFirstQuery = false;
+            return { ok: false, status: 502, arrayBuffer: async () => new ArrayBuffer(0) };
+        }
+        return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) };
+    });
+    t.after(() => encrypted.stopEncryptedBadges());
+    const mirror: Record<string, Array<Record<"tooltip" | "badge", string>>> = {};
+    encrypted.bindEncryptedBadgesState(mirror, () => {});
+
+    // Trigger circuit backoff via failed startup handshake
+    await encrypted.warmUpEncryptedBadges(userId);
+    assert.equal(queryAttempts, 0);
+
+    // Server comes back: manual forced refresh must bypass circuitBackoffUntil
+    failHandshake = false;
+    assert.equal(await encrypted.lookupUserBadgesNow(userId, true), false, "first 502 query fails cleanly");
+    assert.equal(queryAttempts, 1);
+    assert.equal(await encrypted.lookupUserBadgesNow(userId, true), true, "subsequent forced refresh succeeds immediately");
+    assert.equal(queryAttempts, 2);
+    assert.equal(mirror[userId]?.[0]?.tooltip, "Recovered");
+
+    // Failed refetch when handshake is unavailable must return false without wiping existing badges
+    failHandshake = true;
+    assert.equal(await encrypted.refetchEncryptedBadges(userId), false);
+    assert.equal(mirror[userId]?.[0]?.tooltip, "Recovered");
+});
+
+test("flushBadgeQueue requeues failed batches so badges are not permanently lost", { timeout: 5000 }, async t => {
+    const userId = "223456789012348";
+    let failFirstQuery = true;
+    let queryAttempts = 0;
+    const encrypted = loadEncrypted({
+        MAX_BATCH_HASHES: 20,
+        base64UrlToBytes: () => new Uint8Array(32),
+        computeClientAttestation: async () => "attestation",
+        computeClientBlindToken: async (id: string) => `token-${id}`,
+        decryptUserBadgeBlob: async () => ({ tooltip: "Retried", badge: "retry.png" }),
+        isValidSnowflake: () => true,
+        randomNonceHex: () => "nonce",
+        sealClientEnvelope: async (_key: unknown, _path: unknown, payload: { type?: string; hashes?: string[]; }) => ({
+            wireBytes: new Uint8Array(),
+            openResponse: async () => {
+                if (payload.type === "init") return { type: "challenge", difficulty: 0 };
+                if (payload.type === "verify") return { type: "session", sessionToken: "session", expiresAt: Date.now() + 600_000 };
+                return { badges: Object.fromEntries((payload.hashes ?? []).map(hash => [hash, ["blob"]])) };
+            }
+        }),
+        solvePowChallenge: async () => "0",
+        toBufferSource: (bytes: Uint8Array) => bytes.buffer
+    }, async (_url: unknown, init?: RequestInit) => {
+        const isQuery = !!init?.headers && "X-Session-Token" in init.headers;
+        if (!isQuery) return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) };
+        queryAttempts++;
+        if (failFirstQuery) {
+            failFirstQuery = false;
+            return { ok: false, status: 500, arrayBuffer: async () => new ArrayBuffer(0) };
+        }
+        return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) };
+    });
+    t.after(() => encrypted.stopEncryptedBadges());
+    encrypted.bindEncryptedBadgesState({}, () => {});
+
+    encrypted.enqueueEncryptedBadgeLookup(userId, false, true);
+    const deadline = Date.now() + 2000;
+    while (queryAttempts < 1 && Date.now() < deadline) {
+        await new Promise<void>(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(queryAttempts, 1);
+    assert.equal(encrypted.isRecentlyCheckedBadgeId(userId), false, "failed batch ID must be cleared from recentlyCheckedIds for retry");
+    assert.equal(await encrypted.lookupUserBadgesNow(userId, true), true);
+    assert.equal(encrypted.getCachedEncryptedCustomBadges(userId)[0]?.tooltip, "Retried");
+});

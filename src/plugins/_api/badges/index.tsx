@@ -326,10 +326,10 @@ async function loadAllBadges(noCache = false) {
 
     const selfId = getLayoutOwnerId() || UserStore.getCurrentUser()?.id;
     if (noCache) {
-        await refetchEncryptedBadges(selfId);
-    } else {
-        await warmUpEncryptedBadges(selfId);
+        return await refetchEncryptedBadges(selfId);
     }
+    await warmUpEncryptedBadges(selfId);
+    return true;
 }
 
 let intervalId: any;
@@ -554,8 +554,11 @@ export default definePlugin({
             openUserBadgeAuthModal();
         },
         async "Refetch Badges"() {
-            await loadAllBadges(true);
-            showToast({ text: "Successfully refetched badges!", variant: "success" });
+            const ok = await loadAllBadges(true);
+            showToast(
+                ok ? "Successfully refetched badges!" : "Couldn't refetch badges.",
+                ok ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE
+            );
         }
     },
 
@@ -723,7 +726,9 @@ export default definePlugin({
     },
 
     async refetchBadges() {
-        await loadAllBadges(true);
+        if (!await loadAllBadges(true)) {
+            throw new Error("Could not connect to the Testcord badge service.");
+        }
     },
 
     openBadgeEditorChooser(openDiscord: () => void) {
