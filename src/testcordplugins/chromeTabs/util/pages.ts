@@ -7,7 +7,25 @@
 import { displayHost } from "@testcordplugins/SideBrowser/links";
 import type { ComponentType } from "react";
 
-import { ActivityIcon, DiscoveryIcon, EnvelopeIcon, FriendsIcon, ICYMIIcon, LibraryIcon, NitroIcon, QuestIcon, ShopIcon } from "./icons";
+import {
+    ActivityIcon,
+    BoostGemIcon,
+    BrowseChannelsIcon,
+    DiscoveryIcon,
+    EnvelopeIcon,
+    FriendsIcon,
+    GameControllerIcon,
+    GroupIcon,
+    HomeIcon,
+    ICYMIIcon,
+    LibraryIcon,
+    MagicWandIcon,
+    NitroIcon,
+    QuestIcon,
+    ShopIcon,
+    SignPostIcon,
+    StampIcon
+} from "./icons";
 import type { WebTabPage } from "./types";
 
 export function getWebTabLabel(page: WebTabPage) {
@@ -46,6 +64,38 @@ export function isSyntheticChannelId(channelId: string | null | undefined): bool
 
 export function getSyntheticPage(channelId: string | null | undefined): SyntheticPage | undefined {
     return channelId ? pagesById.get(channelId) : undefined;
+}
+
+export interface GuildStaticPage {
+    id: string;
+    label: string;
+    Icon: ComponentType<{ size?: string; width?: number; height?: number; color?: string; className?: string; }>;
+}
+
+export const GUILD_STATIC_PAGES: GuildStaticPage[] = [
+    { id: "guild-space", label: "Server Hub", Icon: HomeIcon },
+    { id: "@home", label: "Server Guide", Icon: SignPostIcon },
+    { id: "channel-browser", label: "Browse Channels", Icon: BrowseChannelsIcon },
+    { id: "customize-community", label: "Channels & Roles", Icon: BrowseChannelsIcon },
+    { id: "member-safety", label: "Members", Icon: GroupIcon },
+    { id: "member-applications", label: "Members", Icon: GroupIcon },
+    { id: "boosts", label: "Server Boosts", Icon: BoostGemIcon },
+    { id: "shop", label: "Server Shop", Icon: ShopIcon },
+    { id: "game-shop", label: "Game Shop", Icon: ShopIcon },
+    { id: "role-subscriptions", label: "Server Subscriptions", Icon: ShopIcon },
+    { id: "game-servers", label: "Game Servers", Icon: GameControllerIcon },
+    { id: "official-messages", label: "Official Messages", Icon: StampIcon },
+    { id: "conjuring", label: "Conjure", Icon: MagicWandIcon },
+    { id: "conjure", label: "Conjure", Icon: MagicWandIcon },
+    { id: "onboarding", label: "Onboarding", Icon: BrowseChannelsIcon },
+    { id: "report-to-mod", label: "Report to Mod", Icon: StampIcon },
+    { id: "server-monetization-onboarding", label: "Monetization", Icon: ShopIcon }
+];
+
+const guildStaticPagesById = new Map(GUILD_STATIC_PAGES.map(page => [page.id, page]));
+
+export function getGuildStaticPage(channelId: string | null | undefined): GuildStaticPage | undefined {
+    return channelId ? guildStaticPagesById.get(channelId) : undefined;
 }
 
 /**

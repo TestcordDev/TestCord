@@ -25,6 +25,17 @@
     app-region: drag;
 }
 
+.tc-chrometabs-container-titlebar.tc-chrometabs-container-dragging {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+}
+
+.tc-chrometabs-strip-dragging,
+.tc-chrometabs-strip-dragging .tc-chrometabs-tab {
+    user-select: none;
+    cursor: grabbing;
+}
+
 [class*="notice"] + .tc-chrometabs-container {
     z-index: 1;
     height: var(--tc-tab-height);
@@ -102,7 +113,8 @@
 
 .tc-chrometabs-tab-dragging {
     z-index: 20;
-    opacity: 0.75;
+    opacity: 0.92;
+    transition: none !important; /* disable width/margin transitions while tracking cursor */
 }
 
 .tc-chrometabs-separator {

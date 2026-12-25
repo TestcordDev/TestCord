@@ -13,9 +13,9 @@ import type { Channel, Guild, User } from "@vencord/discord-types";
 import { ActiveJoinedThreadsStore, Avatar, ChannelStore, ContextMenuApi, GuildStore, IconUtils, PresenceStore, ReadStateStore, Tooltip, useCallback, UserStore, useStateFromStores } from "@webpack/common";
 
 import { ChannelTypeIcon, CircleQuestionIcon, CloseIcon, UsersIcon } from "../util/icons";
-import { getSyntheticPage, getWebTabLabel, isSyntheticChannelId } from "../util/pages";
+import { getGuildStaticPage, getSyntheticPage, getWebTabLabel, isSyntheticChannelId } from "../util/pages";
 import { settings } from "../util/settings";
-import { activateTab, closeTab, getTabs } from "../util/store";
+import { closeTab, getTabs } from "../util/store";
 import type { Tab } from "../util/types";
 import { formatBadgeCount, getUnreadBadgeState } from "../util/unread";
 import { TabContextMenu } from "./ContextMenus";
@@ -53,6 +53,7 @@ function GuildIcon({ guild }: { guild: Guild; }) {
             className={cl("favicon")}
             src={iconUrl}
             alt=""
+            draggable={false}
         />
     );
 }
@@ -75,12 +76,13 @@ function GroupIcon({ channel }: { channel: Channel; }) {
             className={cl("favicon")}
             src={iconUrl}
             alt=""
+            draggable={false}
         />
     );
 }
 
 function UnreadBadge({ channelId }: { channelId: string; }) {
-    if (isSyntheticChannelId(channelId)) return null;
+    if (isSyntheticChannelId(channelId) || getGuildStaticPage(channelId)) return null;
 
     const state = useStateFromStores(
         [ChannelStore, ReadStateStore, ActiveJoinedThreadsStore],
@@ -144,13 +146,18 @@ function TabLabel({ tab }: { tab: Tab; }) {
     }
 
     if (guild) {
+        const guildPage = !channel ? getGuildStaticPage(tab.channelId) : undefined;
+        const GuildPageIcon = guildPage?.Icon;
+
         return <>
             <GuildIcon guild={guild} />
             <div className={cl("channel-glyph")}>
-                {channel && <ChannelTypeIcon channel={channel} guild={guild} />}
+                {channel
+                    ? <ChannelTypeIcon channel={channel} guild={guild} />
+                    : GuildPageIcon && <GuildPageIcon size="custom" width={14} height={14} color="currentColor" />}
             </div>
             <BaseText className={cl("label")} size="sm">
-                {channel?.name ?? "Unknown Channel"}
+                {channel?.name ?? guildPage?.label ?? "Unknown Channel"}
             </BaseText>
         </>;
     }
@@ -194,15 +201,17 @@ export interface ChromeTabProps {
     index: number;
     isActive: boolean;
     canClose: boolean;
+    canDrag: boolean;
     isDragging: boolean;
+    dragOffset?: number;
+    isVertical?: boolean;
     isBeforeActive?: boolean;
     narrow?: boolean;
     tiny?: boolean;
     compact?: boolean;
     superCompact?: boolean;
-    onDragStart: (index: number) => void;
-    onDragEnter: (index: number) => void;
-    onDragEnd: () => void;
+    onActivate: (tabId: number) => void;
+    onPointerDown: (tabId: number, index: number, e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
 export function ChromeTab({
@@ -210,15 +219,17 @@ export function ChromeTab({
     index,
     isActive,
     canClose,
+    canDrag,
     isDragging,
+    dragOffset = 0,
+    isVertical,
     isBeforeActive,
     narrow,
     tiny,
     compact,
     superCompact,
-    onDragStart,
-    onDragEnter,
-    onDragEnd
+    onActivate,
+    onPointerDown
 }: ChromeTabProps) {
     const { showUnreadBadges } = settings.use(["showUnreadBadges"]);
 
@@ -229,8 +240,10 @@ export function ChromeTab({
 
         const channel = ChannelStore.getChannel(tab.channelId);
         const guild = GuildStore.getGuild(tab.guildId);
+        const guildPage = !channel ? getGuildStaticPage(tab.channelId) : undefined;
         if (guild && channel) return `#${channel.name} — ${guild.name}`;
-        return channel?.name ?? "Unknown Channel";
+        if (guild && guildPage) return `${guildPage.label} — ${guild.name}`;
+        return channel?.name ?? guildPage?.label ?? "Unknown Channel";
     })();
 
     const handleAuxClick = useCallback((e: React.MouseEvent) => {
@@ -244,6 +257,10 @@ export function ChromeTab({
         e.stopPropagation();
         closeTab(tab.id);
     }, [tab.id]);
+
+    const dragStyle = isDragging && dragOffset !== 0
+        ? { transform: isVertical ? `translate3d(0, ${dragOffset}px, 0)` : `translate3d(${dragOffset}px, 0, 0)` }
+        : undefined;
 
     return (
         <div
@@ -259,17 +276,14 @@ export function ChromeTab({
             )}
             role="tab"
             aria-selected={isActive}
-            draggable
-            onClick={() => activateTab(tab.id)}
+            style={dragStyle}
+            onClick={() => onActivate(tab.id)}
             onDoubleClick={e => e.stopPropagation()}
             onAuxClick={handleAuxClick}
+            onPointerDown={canDrag ? e => onPointerDown(tab.id, index, e) : undefined}
             onContextMenu={e => ContextMenuApi.openContextMenu(e, () => (
                 <TabContextMenu tab={tab} index={index} tabCount={getTabs().length} />
             ))}
-            onDragStart={() => onDragStart(index)}
-            onDragEnter={() => onDragEnter(index)}
-            onDragEnd={onDragEnd}
-            onDragOver={e => e.preventDefault()}
         >
             <TabShape />
 

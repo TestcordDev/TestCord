@@ -11,7 +11,7 @@ import { ChannelRTCStore, ContextMenuApi, FluxDispatcher, useCallback, useEffect
 
 import { PlusIcon } from "../util/icons";
 import { MIN_TAB_WIDTH, settings } from "../util/settings";
-import { activateTabByIndex, closeTab, createTab, createTabAfter, cycleTab, getActiveTab, getActiveTabId, getTabs, initTabs, moveTab, reopenClosedTab, subscribe } from "../util/store";
+import { activateTab, activateTabByIndex, closeTab, createTab, createTabAfter, cycleTab, getActiveTab, getActiveTabId, getTabs, initTabs, moveTab, reopenClosedTab, subscribe } from "../util/store";
 import type { TabTarget } from "../util/types";
 import { ChromeTab } from "./ChromeTab";
 import { cancelChromeTabSwitcher, cycleChromeTabSwitcher, handleSwitcherKeyDown, handleSwitcherKeyUp, isChromeTabSwitcherOpen } from "./ChromeTabSwitcher";
@@ -24,6 +24,22 @@ export const NARROW_TAB_WIDTH = 88;
 export const TINY_TAB_WIDTH = 58;
 export const COMPACT_TAB_WIDTH = 38;
 export const SUPER_COMPACT_TAB_WIDTH = 26;
+
+const DRAG_THRESHOLD_PX = 4;
+const STRIP_SETTING_KEYS: Array<"maxTabWidth" | "enableKeybinds" | "dragToReorder"> = ["maxTabWidth", "enableKeybinds", "dragToReorder"];
+
+interface DragSession {
+    tabId: number;
+    pointerId: number;
+    element: HTMLDivElement;
+    anchorPos: number;
+    startX: number;
+    startY: number;
+    currentIndex: number;
+    stepSize: number;
+    dragging: boolean;
+    controller: AbortController;
+}
 
 function matchesKeybind(e: KeyboardEvent) {
     const mod = e.ctrlKey || e.metaKey;
@@ -58,12 +74,14 @@ export function ChromeTabsStrip({
     const forceUpdate = useForceUpdater();
     const [userId, setUserId] = useState("");
 
-    const { maxTabWidth, enableKeybinds } = settings.use(["maxTabWidth", "enableKeybinds"]);
+    const { maxTabWidth, enableKeybinds, dragToReorder } = settings.use(STRIP_SETTING_KEYS);
 
     const stripRef = useRef<HTMLDivElement>(null);
     const [tabWidth, setTabWidth] = useState(maxTabWidth);
 
-    const [dragIndex, setDragIndex] = useState<number | null>(null);
+    const [dragState, setDragState] = useState<{ tabId: number; offset: number; } | null>(null);
+    const dragSessionRef = useRef<DragSession | null>(null);
+    const suppressClickTabIdRef = useRef<number | null>(null);
 
     const containerRef = useRef<HTMLDivElement>(null);
     const [isHovered, setIsHovered] = useState(false);
@@ -168,7 +186,7 @@ export function ChromeTabsStrip({
         };
     }, [collapsible, position]);
 
-    const isCollapsed = collapsible && !isHovered;
+    const isCollapsed = collapsible && !isHovered && dragState === null;
     const isVertical = position === "left" || position === "right";
 
     const isFullscreen = useStateFromStores([ChannelRTCStore], () => ChannelRTCStore.isFullscreenInContext() ?? false);
@@ -346,22 +364,148 @@ export function ChromeTabsStrip({
         };
     }, [enableKeybinds, openNewTab]);
 
-    const handleDragStart = useCallback((index: number) => setDragIndex(index), []);
+    const endDrag = useCallback(() => {
+        const session = dragSessionRef.current;
+        if (!session) return;
 
-    const handleDragEnter = useCallback((index: number) => {
-        setDragIndex(current => {
-            if (current == null || current === index) return current;
-            moveTab(current, index);
-            return index;
-        });
+        dragSessionRef.current = null;
+        session.controller.abort();
+
+        if (session.dragging) {
+            if (session.element.isConnected && session.element.hasPointerCapture(session.pointerId)) {
+                session.element.releasePointerCapture(session.pointerId);
+            }
+            setDragState(null);
+            const { tabId } = session;
+            setTimeout(() => {
+                if (suppressClickTabIdRef.current === tabId) {
+                    suppressClickTabIdRef.current = null;
+                }
+            }, 0);
+        }
     }, []);
 
-    const handleDragEnd = useCallback(() => setDragIndex(null), []);
+    useEffect(() => endDrag, [endDrag]);
+
+    useEffect(() => {
+        if (!dragToReorder) endDrag();
+    }, [dragToReorder, endDrag]);
+
+    const handleTabPointerDown = useCallback((tabId: number, index: number, e: React.PointerEvent<HTMLDivElement>) => {
+        if (!dragToReorder || e.button !== 0 || getTabs().length < 2) return;
+        if ((e.target as HTMLElement | null)?.closest(".tc-chrometabs-close")) return;
+
+        endDrag();
+
+        const element = e.currentTarget;
+        const rect = element.getBoundingClientRect();
+        const stripEl = stripRef.current;
+        const tabEls = stripEl
+            ? Array.from(stripEl.children).filter(node => node.getAttribute("role") === "tab")
+            : [];
+
+        let stepSize = isVertical ? rect.height + 4 : Math.max(1, rect.width - 6);
+        const neighborEl = tabEls[index + 1] ?? tabEls[index - 1];
+        if (neighborEl) {
+            const neighborRect = neighborEl.getBoundingClientRect();
+            const measured = isVertical
+                ? Math.abs(neighborRect.top - rect.top)
+                : Math.abs(neighborRect.left - rect.left);
+            if (measured > 0) stepSize = measured;
+        }
+
+        const controller = new AbortController();
+        const startPos = isVertical ? e.clientY : e.clientX;
+        const session: DragSession = {
+            tabId,
+            pointerId: e.pointerId,
+            element,
+            anchorPos: startPos,
+            startX: e.clientX,
+            startY: e.clientY,
+            currentIndex: index,
+            stepSize,
+            dragging: false,
+            controller
+        };
+        dragSessionRef.current = session;
+
+        const onPointerMove = (ev: PointerEvent) => {
+            const active = dragSessionRef.current;
+            if (!active || ev.pointerId !== active.pointerId) return;
+
+            if ((ev.buttons & 1) === 0) {
+                endDrag();
+                return;
+            }
+
+            if (!active.dragging) {
+                if (Math.hypot(ev.clientX - active.startX, ev.clientY - active.startY) < DRAG_THRESHOLD_PX) return;
+                active.dragging = true;
+                suppressClickTabIdRef.current = active.tabId;
+                if (active.element.isConnected) active.element.setPointerCapture(ev.pointerId);
+            }
+
+            ev.preventDefault();
+
+            const liveTabs = getTabs();
+            const liveIndex = liveTabs.findIndex(t => t.id === active.tabId);
+            if (liveIndex === -1) {
+                endDrag();
+                return;
+            }
+            active.currentIndex = liveIndex;
+
+            const pos = isVertical ? ev.clientY : ev.clientX;
+            let delta = pos - active.anchorPos;
+            const totalTabs = liveTabs.length;
+            const threshold = active.stepSize * 0.5;
+
+            while (delta > threshold && active.currentIndex < totalTabs - 1) {
+                const nextIndex = active.currentIndex + 1;
+                moveTab(active.currentIndex, nextIndex);
+                active.currentIndex = nextIndex;
+                active.anchorPos += active.stepSize;
+                delta = pos - active.anchorPos;
+            }
+
+            while (delta < -threshold && active.currentIndex > 0) {
+                const prevIndex = active.currentIndex - 1;
+                moveTab(active.currentIndex, prevIndex);
+                active.currentIndex = prevIndex;
+                active.anchorPos -= active.stepSize;
+                delta = pos - active.anchorPos;
+            }
+
+            if (active.currentIndex === 0) delta = Math.max(0, delta);
+            if (active.currentIndex === totalTabs - 1) delta = Math.min(0, delta);
+
+            setDragState({ tabId: active.tabId, offset: delta });
+        };
+
+        const onPointerEnd = (ev: PointerEvent) => {
+            if (dragSessionRef.current?.pointerId === ev.pointerId) endDrag();
+        };
+
+        window.addEventListener("pointermove", onPointerMove, { signal: controller.signal });
+        window.addEventListener("pointerup", onPointerEnd, { signal: controller.signal });
+        window.addEventListener("pointercancel", onPointerEnd, { signal: controller.signal });
+        window.addEventListener("blur", endDrag, { signal: controller.signal });
+    }, [dragToReorder, endDrag, isVertical]);
+
+    const handleActivateTab = useCallback((tabId: number) => {
+        if (suppressClickTabIdRef.current === tabId) {
+            suppressClickTabIdRef.current = null;
+            return;
+        }
+        activateTab(tabId);
+    }, []);
 
     if (!isStripMounted) return null;
 
     const isCompact = !isVertical && tabWidth < COMPACT_TAB_WIDTH;
     const isSuperCompact = !isVertical && tabWidth < SUPER_COMPACT_TAB_WIDTH;
+    const isDraggingAny = dragState !== null;
 
     return (
         <div
@@ -371,7 +515,8 @@ export function ChromeTabsStrip({
                 titleBar && cl("container-titlebar"),
                 position && cl(`container-${position}`),
                 collapsible && cl("container-collapsible"),
-                isCollapsed && cl("container-collapsed")
+                isCollapsed && cl("container-collapsed"),
+                isDraggingAny && cl("container-dragging")
             )}
             onMouseEnter={handleContainerMouseEnter}
             onMouseLeave={handleContainerMouseLeave}
@@ -380,7 +525,7 @@ export function ChromeTabsStrip({
             ))}
         >
             <div
-                className={cl("strip")}
+                className={classes(cl("strip"), isDraggingAny && cl("strip-dragging"))}
                 ref={stripRef}
                 role="tablist"
                 style={{ "--tc-tab-width": isVertical ? "100%" : `${tabWidth}px` } as React.CSSProperties}
@@ -392,15 +537,17 @@ export function ChromeTabsStrip({
                         index={index}
                         isActive={tab.id === activeId}
                         canClose={!!tab.web || tabCount > 1}
-                        isDragging={dragIndex === index}
+                        canDrag={dragToReorder}
+                        isDragging={dragState?.tabId === tab.id}
+                        dragOffset={dragState?.tabId === tab.id ? dragState.offset : 0}
+                        isVertical={isVertical}
                         isBeforeActive={tabs[index + 1]?.id === activeId}
                         narrow={!isVertical && tabWidth < NARROW_TAB_WIDTH}
                         tiny={!isVertical && tabWidth < TINY_TAB_WIDTH}
                         compact={isCompact}
                         superCompact={isSuperCompact}
-                        onDragStart={handleDragStart}
-                        onDragEnter={handleDragEnter}
-                        onDragEnd={handleDragEnd}
+                        onActivate={handleActivateTab}
+                        onPointerDown={handleTabPointerDown}
                     />
                 ))}
 

@@ -28,7 +28,7 @@ import {
 } from "@webpack/common";
 
 import { ChannelTypeIcon, CloseIcon, UsersIcon } from "../util/icons";
-import { getSyntheticPage, getWebTabLabel, isSyntheticChannelId } from "../util/pages";
+import { getGuildStaticPage, getSyntheticPage, getWebTabLabel, isSyntheticChannelId } from "../util/pages";
 import { settings } from "../util/settings";
 import { activateTab, closeTab, getActiveTabId, getMRUTabs } from "../util/store";
 import type { Tab } from "../util/types";
@@ -64,6 +64,7 @@ interface TabMeta {
     guild?: Guild;
     mentionCount: number;
     syntheticIcon?: React.ComponentType<{ width?: number; height?: number; }>;
+    guildPageIcon?: React.ComponentType<{ size?: string; width?: number; height?: number; color?: string; }>;
 }
 
 function getTabMeta(tab: Tab): TabMeta {
@@ -103,15 +104,18 @@ function getTabMeta(tab: Tab): TabMeta {
 
     if (!isDM) {
         const guild = GuildStore.getGuild(tab.guildId) as Guild | undefined;
+        const guildPage = !channel ? getGuildStaticPage(tab.channelId) : undefined;
         const isVoice = (channel as any)?.isVoice?.();
         const isThread = (channel as any)?.isThread?.();
-        const title = channel?.name ?? "channel";
-        const sub = isThread
-            ? "THREAD"
-            : (isVoice ? "VOICE CHANNEL" : "TEXT CHANNEL");
+        const title = channel?.name ?? guildPage?.label ?? "channel";
+        const sub = guildPage
+            ? "SERVER PAGE"
+            : isThread
+                ? "THREAD"
+                : (isVoice ? "VOICE CHANNEL" : "TEXT CHANNEL");
         const guildName = guild?.name ?? "Server";
         const initial = guild ? getGuildAcronym(guild) : "#";
-        const mentionCount = settings.store.showUnreadBadges ? (ReadStateStore.getMentionCount?.(tab.channelId) ?? 0) : 0;
+        const mentionCount = !guildPage && settings.store.showUnreadBadges ? (ReadStateStore.getMentionCount?.(tab.channelId) ?? 0) : 0;
         const iconUrl = guild?.icon
             ? IconUtils.getGuildIconURL({ id: guild.id, icon: guild.icon, size: 32 }) ?? null
             : null;
@@ -127,7 +131,8 @@ function getTabMeta(tab: Tab): TabMeta {
             isGroupDM: false,
             channel,
             guild,
-            mentionCount
+            mentionCount,
+            guildPageIcon: guildPage?.Icon
         };
     }
 
@@ -186,6 +191,11 @@ function TabIconView({ meta }: { meta: TabMeta; }) {
     if (meta.syntheticIcon) {
         const Icon = meta.syntheticIcon;
         return <Icon width={18} height={18} />;
+    }
+
+    if (meta.guildPageIcon) {
+        const Icon = meta.guildPageIcon;
+        return <Icon size="custom" width={18} height={18} color="currentColor" />;
     }
 
     if (meta.isDM && meta.userId) {

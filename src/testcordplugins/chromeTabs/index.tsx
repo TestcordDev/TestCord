@@ -25,7 +25,7 @@ import * as ChromeTabsStore from "./util/store";
 function parseChannelUrl(url: string): { guildId: string; channelId?: string; messageId?: string; } | null {
     try {
         const path = url.startsWith("http") ? new URL(url).pathname : url;
-        const match = path.match(/^\/channels\/([@\w]+)(?:\/([a-zA-Z0-9_-]+))?(?:\/(\d+))?/);
+        const match = path.match(/^\/channels\/([@\w]+)(?:\/([@a-zA-Z0-9_-]+))?(?:\/(\d+))?/);
         if (!match) return null;
         return {
             guildId: match[1],
@@ -157,6 +157,18 @@ function handleGlobalClick(e: MouseEvent) {
                 openTargetInNewTab("@me", synthetic);
                 return;
             }
+        }
+    }
+
+    const guildSpaceItem = target.closest('[id^="guild-space-tab-"]') as HTMLElement | null;
+    if (guildSpaceItem) {
+        const gid = guildSpaceItem.id.slice("guild-space-tab-".length);
+        if (gid) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            openTargetInNewTab(gid, "guild-space");
+            return;
         }
     }
 
@@ -318,6 +330,19 @@ export default definePlugin({
                 match: /(children:\[\(0,\i\.jsx\)\("div",\{className:.{0,60}?children:)(\i)(\}\),\(0,\i\.jsx\)\("div",\{className:.{0,60}?onDoubleClick:\i,children:)(\i)(?=\}\))/,
                 replace: "$1$self.isTitleBar()?null:$2$3$self.renderTitleBarLeading($4)"
             }
+        },
+        {
+            find: '"2026-12-desktop-channel-tabs"',
+            replacement: [
+                {
+                    match: /return \i\.useConfig\(.{0,80}?\)\.enabled&&.{0,30}?\(\)/,
+                    replace: "return !1"
+                },
+                {
+                    match: /return.{0,30}?\(\)&&\i\.getConfig\(.{0,40}?\)\.enabled/,
+                    replace: "return !1"
+                }
+            ]
         },
         {
             find: ".deleteRecentMention(",

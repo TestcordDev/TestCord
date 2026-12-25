@@ -17,6 +17,14 @@ export const FriendsIcon = findComponentByCodeLazy("12h1a8");
 export const ICYMIIcon = findComponentByCodeLazy("0-.66-1.75h-4.81a");
 export const ActivityIcon = findComponentByCodeLazy("17.3 9 16.8 9 15.92V8.1Z");
 export const CircleQuestionIcon = findComponentByCodeLazy("10.58l-3.3-3.3a1");
+export const HomeIcon = findComponentByCodeLazy("m2.4 8.4 8.38-6.46a2 2 0 0 1 2.44 0l8.39 6.45");
+export const SignPostIcon = findComponentByCodeLazy("M11 3a1 1 0 1 1 2 0v2h5.75c.16 0 .3.07.4");
+export const BrowseChannelsIcon = findComponentByCodeLazy("M18.5 23c.88 0 1.7-.25 2.4-.69l1.");
+export const GroupIcon = findComponentByCodeLazy("M14.5 8a3 3 0 1 0-2.7-4.3c-.2.4.06.86.44 1.");
+export const BoostGemIcon = findComponentByCodeLazy("M11.02 1.36c.56-.48 1.4-.48 1.96 0l6.4");
+export const GameControllerIcon = findComponentByCodeLazy("M20.97 4.06c0 .");
+export const StampIcon = findComponentByCodeLazy("M13.5 11.73c0-1.22.84-2.26 1.6-3.21a4 4 0 1 0-6.22 0");
+export const MagicWandIcon = findComponentByCodeLazy("M12.37 9.04c.25-.26.73-.2 1.06.13L15 10.7c.33.33.39.");
 
 /** Renders the `#`/voice/forum glyph for a channel */
 export const ChannelTypeIcon = findComponentByCodeLazy("ChannelItemIcon");

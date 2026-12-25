@@ -26,7 +26,7 @@ export const settings = definePluginSettings({
         type: OptionType.SELECT,
         description: "Where the tab strip sits",
         options: [
-            { label: "In the title bar (like Discord's upcoming tabs)", value: "titlebar", default: true },
+            { label: "In the title bar", value: "titlebar", default: true },
             { label: "Top, above the app", value: "top" },
             { label: "Bottom, below the app", value: "bottom" },
             { label: "Left, beside the app", value: "left" },
@@ -38,6 +38,11 @@ export const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Collapse the tab strip automatically and only show it when hovering over the area",
         default: false
+    },
+    dragToReorder: {
+        type: OptionType.BOOLEAN,
+        description: "Allow dragging tabs on the bar to reorder them.",
+        default: true
     },
     ctrlClickNewTab: {
         type: OptionType.BOOLEAN,
