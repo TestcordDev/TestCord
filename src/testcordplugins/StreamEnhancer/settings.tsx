@@ -936,9 +936,14 @@ export const getConfiguredStreamPixelCount = (fallback?: number) => {
     return width * height;
 };
 
+export const shouldOverrideStreamBitrate = () => getConfig().streamTweaksEnabled;
+
 export const getConfiguredStreamBitrateTarget = () => getConfig().streamVideoBitrateKbps * 1000;
 
-export const getConfiguredStreamBitrateMin = () => getConfig().streamMinVideoBitrateKbps * 1000;
+export const getConfiguredStreamBitrateMin = () => {
+    const config = getConfig();
+    return Math.min(config.streamMinVideoBitrateKbps, config.streamVideoBitrateKbps) * 1000;
+};
 
 export const getConfiguredStreamBitrateMax = getConfiguredStreamBitrateTarget;
 
@@ -1450,6 +1455,7 @@ export const streamEnhancerRuntime = {
         return badgeResolution(resolution, getConfig());
     },
     shouldOverrideStreamResolution,
+    shouldOverrideStreamBitrate,
     getConfiguredStreamFps,
     getConfiguredStreamWidth,
     getConfiguredStreamHeight,

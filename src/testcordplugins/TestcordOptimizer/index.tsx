@@ -1900,6 +1900,7 @@ export default definePlugin({
             for (const entry of entries) {
                 const { target } = entry;
                 if (!(target instanceof HTMLMediaElement)) continue;
+                if (target.srcObject != null || target.closest(".media-engine-video") != null) continue;
                 if (entry.isIntersecting) {
                     if (paused.has(target)) {
                         paused.delete(target);

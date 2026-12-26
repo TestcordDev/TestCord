@@ -25,7 +25,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
             },
             {
                 match: /updateRemoteWantsFramerate\(\)\{/,
-                replace: "$&if($self.shouldOverrideStreamResolution()){this.connection.remoteSinkWantsMaxFramerate=$self.getConfiguredStreamFps();}"
+                replace: "$&if(this.connection?.context===\"stream\"&&$self.shouldOverrideStreamResolution()){this.connection.remoteSinkWantsMaxFramerate=$self.getConfiguredStreamFps();}"
             }
         ]
     },
@@ -34,34 +34,40 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         replacement: [
             {
                 match: /(\i)\.encodingVideoWidth=(\i)\.capture\.width,\1\.encodingVideoHeight=\2\.capture\.height,\1\.encodingVideoFrameRate=\2\.capture\.framerate,\1\.captureVideoFrameRate=\2\.capture\.framerate/,
-                replace: "$1.encodingVideoWidth=$self.getConfiguredStreamWidth($2?.capture?.width),$1.encodingVideoHeight=$self.getConfiguredStreamHeight($2?.capture?.height),$1.encodingVideoFrameRate=$self.getConfiguredStreamFps($2?.capture?.framerate),$1.captureVideoFrameRate=$self.getConfiguredStreamFps($2?.capture?.framerate)"
+                replace: "this.isStreamContext?($1.encodingVideoWidth=$self.getConfiguredStreamWidth($2?.capture?.width),$1.encodingVideoHeight=$self.getConfiguredStreamHeight($2?.capture?.height),$1.encodingVideoFrameRate=$self.getConfiguredStreamFps($2?.capture?.framerate),$1.captureVideoFrameRate=$self.getConfiguredStreamFps($2?.capture?.framerate)):($&)"
             },
             {
                 match: /(\i)\.remoteSinkWantsMaxFramerate=(\i)\.encode\.framerate,\1\.remoteSinkWantsPixelCount=\2\.encode\.pixelCount/,
-                replace: "$1.remoteSinkWantsMaxFramerate=$self.getConfiguredStreamFps($2?.encode?.framerate),$1.remoteSinkWantsPixelCount=$self.getConfiguredStreamPixelCount($2?.encode?.pixelCount)"
+                replace: "this.isStreamContext?($1.remoteSinkWantsMaxFramerate=$self.getConfiguredStreamFps($2?.encode?.framerate),$1.remoteSinkWantsPixelCount=$self.getConfiguredStreamPixelCount($2?.encode?.pixelCount)):($&)"
+            },
+            {
+                match: /null!=(\i)\.bitrateTarget\?(\i)\.encodingVideoBitRate=\1\.bitrateTarget:\2\.encodingVideoBitRate=\1\.bitrateMax/,
+                replace: "$2.encodingVideoBitRate=this.isStreamContext&&$self.shouldOverrideStreamBitrate()?$self.getConfiguredStreamBitrateTarget():(null!=$1.bitrateTarget?$1.bitrateTarget:$1.bitrateMax)"
+            },
+            {
+                match: /(\i)\.encodingVideoMinBitRate=(\i)\.bitrateMin/,
+                replace: "$1.encodingVideoMinBitRate=this.isStreamContext&&$self.shouldOverrideStreamBitrate()?$self.getConfiguredStreamBitrateMin():$2.bitrateMin"
+            },
+            {
+                match: /(\i)\.encodingVideoMaxBitRate=(\i)\.bitrateMax/,
+                replace: "$1.encodingVideoMaxBitRate=this.isStreamContext&&$self.shouldOverrideStreamBitrate()?$self.getConfiguredStreamBitrateMax():$2.bitrateMax"
             }
         ]
-    },
-    {
-        find: "this.ladder.getResolution(",
-        replacement: {
-            match: /return new (\i)\(\{encode:\{\.\.\.(\i),framerate:\i\},capture:\{width:this\.options\.videoCapture\.width,height:this\.options\.videoCapture\.height,framerate:this\.options\.videoCapture\.framerate\}/,
-            replace: "return new $1({encode:{...$2,framerate:$self.getConfiguredStreamFps()},capture:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps()}",
-            noWarn: true
-        }
     },
     {
         find: "getDefaultGoliveQuality(){",
         replacement: [
             {
                 match: /capture:\{width:1280,height:720,framerate:(?:\i\.\i|\d+)\}/,
-                replace: "capture:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps()}",
-                noWarn: true
+                replace: "capture:{width:$self.getConfiguredStreamWidth(1280),height:$self.getConfiguredStreamHeight(720),framerate:$self.getConfiguredStreamFps(30)}"
             },
             {
                 match: /encode:\{width:1280,height:720,framerate:(?:\i\.\i|\d+),pixelCount:921600\}/,
-                replace: "encode:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps(),pixelCount:$self.getConfiguredStreamPixelCount()}",
-                noWarn: true
+                replace: "encode:{width:$self.getConfiguredStreamWidth(1280),height:$self.getConfiguredStreamHeight(720),framerate:$self.getConfiguredStreamFps(30),pixelCount:$self.getConfiguredStreamPixelCount(921600)}"
+            },
+            {
+                match: /bitrateTarget:this\.options\.desktopBitrate\.target/,
+                replace: "bitrateTarget:$self.shouldOverrideStreamBitrate()?$self.getConfiguredStreamBitrateTarget():this.options.desktopBitrate.target"
             }
         ]
     },
@@ -80,25 +86,10 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "updateRemoteWantsFramerate(){",
-        replacement: {
-            match: /updateRemoteWantsFramerate\(\)\{/,
-            replace: "$&if($self.shouldOverrideStreamResolution()){this.connection.remoteSinkWantsMaxFramerate=$self.getConfiguredStreamFps();}"
-        }
-    },
-    {
-        find: "Reduced framerate after",
-        replacement: {
-            match: /this\.framerateReductionTimeout=setTimeout/,
-            replace: "this.framerateReductionTimeout=void 0&&setTimeout",
-            noWarn: true
-        }
-    },
-    {
         find: "}setRemoteVideoSinkWants(",
         replacement: {
             match: /setRemoteVideoSinkWants\((\i)\)\{.{0,80}updateVideoQuality\((\i)\.(\i)\)\}/,
-            replace: "setRemoteVideoSinkWants($1){this.remoteVideoSinkWants=$1;if($self.shouldOverrideStreamResolution()){this.remoteSinkWantsMaxFramerate=$self.getConfiguredStreamFps();}this.updateVideoQuality($2.$3)}"
+            replace: "setRemoteVideoSinkWants($1){this.remoteVideoSinkWants=$1;if(this.context===\"stream\"&&$self.shouldOverrideStreamResolution()){this.remoteSinkWantsMaxFramerate=$self.getConfiguredStreamFps();}this.updateVideoQuality($2.$3)}"
         }
     },
     {
@@ -170,7 +161,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: /updateVideoQuality\(\i\)\{let \i=this\.videoStreamParameters\.findIndex/,
         replacement: {
             match: /-1===(\i)&&\(\1=0\);/,
-            replace: "-1===$1&&($self.shouldOverrideStreamResolution()&&($1=this.videoStreamParameters.findIndex(e=>null!=e.maxPixelCount&&e.maxPixelCount===$self.getConfiguredStreamPixelCount())),-1===$1&&($1=0));"
+            replace: "-1===$1&&(this.context===\"stream\"&&$self.shouldOverrideStreamResolution()&&($1=this.videoStreamParameters.findIndex(e=>null!=e.maxPixelCount&&e.maxPixelCount===$self.getConfiguredStreamPixelCount())),-1===$1&&($1=0));"
         }
     },
     {
@@ -213,7 +204,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         find: "this.conn.setTransportOptions(this.getCodecOptions(",
         replacement: {
             match: /setCodecs\((\i),(\i),(\i)\)\{/,
-            replace: "setCodecs($1,$2,$3){$2=$self.getPreferredVideoCodecName($2,null!=$3);"
+            replace: "setCodecs($1,$2,$3){if(this.context===\"stream\")$2=$self.getPreferredVideoCodecName($2,null!=$3);"
         }
     },
     {
@@ -224,46 +215,10 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         }
     },
     {
-        find: "Invalid arguments.",
-        replacement: [
-            {
-                match: /capture:\{width:1280,height:720,framerate:(?:\i\.\i|\d+)\}/,
-                replace: "capture:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps()}",
-                noWarn: true
-            },
-            {
-                match: /encode:\{width:1280,height:720,framerate:(?:\i\.\i|\d+),pixelCount:921600\}/,
-                replace: "encode:{width:$self.getConfiguredStreamWidth(),height:$self.getConfiguredStreamHeight(),framerate:$self.getConfiguredStreamFps(),pixelCount:$self.getConfiguredStreamPixelCount()}",
-                noWarn: true
-            },
-            {
-                match: /bitrateTarget:this\.options\.desktopBitrate\.target/,
-                replace: "bitrateTarget:$self.getConfiguredStreamBitrateTarget()"
-            }
-        ]
-    },
-    {
-        find: /applyQualityConstraints\(\i,\i\)\{let \i=this\.getQuality\(\i\);return/,
-        replacement: [
-            {
-                match: /null!=\i\.bitrateTarget\?(\i)\.encodingVideoBitRate=\i\.bitrateTarget:\1\.encodingVideoBitRate=\i\.bitrateMax/,
-                replace: "$1.encodingVideoBitRate=$self.getConfiguredStreamBitrateTarget()"
-            },
-            {
-                match: /(\i)\.encodingVideoMinBitRate=\i\.bitrateMin/,
-                replace: "$1.encodingVideoMinBitRate=$self.getConfiguredStreamBitrateMin()"
-            },
-            {
-                match: /(\i)\.encodingVideoMaxBitRate=\i\.bitrateMax/,
-                replace: "$1.encodingVideoMaxBitRate=$self.getConfiguredStreamBitrateMax()"
-            }
-        ]
-    },
-    {
         find: "mediaEngineConnectionId=`WebRTC-",
         replacement: {
             match: /maxFrameRate:(\i)\.capture\?\.framerate,maxResolution:\{type:(\i)\.(\i)\.FIXED,width:\1\.capture\?\.width,height:\1\.capture\?\.height\}/,
-            replace: "maxFrameRate:$self.getConfiguredStreamFps($1?.capture?.framerate),maxResolution:{type:$2.$3.FIXED,width:$self.getConfiguredStreamWidth($1?.capture?.width),height:$self.getConfiguredStreamHeight($1?.capture?.height)}"
+            replace: "maxFrameRate:this.context===\"stream\"?$self.getConfiguredStreamFps($1?.capture?.framerate):$1?.capture?.framerate,maxResolution:{type:$2.$3.FIXED,width:this.context===\"stream\"?$self.getConfiguredStreamWidth($1?.capture?.width):$1?.capture?.width,height:this.context===\"stream\"?$self.getConfiguredStreamHeight($1?.capture?.height):$1?.capture?.height}"
         }
     },
     {
@@ -422,11 +377,11 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
             },
             {
                 match: /className:(\i\.\i),mirror:/,
-                replace: "className:vcState.className,mirror:"
+                replace: "className:$self.mergeRenderedStreamVideoClassName($1,vcState.className),mirror:"
             },
             {
                 match: /fit:\i,videoSpinnerContext:/,
-                replace: "fit:vcState.fit,style:vcState.style,wrapperStyle:vcState.wrapperStyle,streamKey:arguments[0]?.participant?.id,videoSpinnerContext:"
+                replace: "fit:vcState.fit,style:vcState.style,wrapperStyle:vcState.wrapperStyle,vcStreamKey:arguments[0]?.participant?.id,videoSpinnerContext:"
             }
         ]
     },
@@ -447,7 +402,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
             },
             {
                 match: /className:(\i\.\i),streamId:(\i),videoComponent:(\i),fit:(\i),paused:/,
-                replace: "className:vcState.className,streamId:$2,videoComponent:$3,fit:vcState.fit,style:vcState.style,paused:"
+                replace: "className:$self.mergeRenderedStreamVideoClassName($1,vcState.className),streamId:$2,videoComponent:$3,fit:vcState.fit,style:vcState.style,paused:"
             }
         ]
     },
@@ -481,7 +436,7 @@ export const streamEnhancerPatches: Array<Omit<Patch, "plugin">> = [
         replacement: [
             {
                 match: /\[(\i),(\i)\]=(\i)\.useState\(!0\)/,
-                replace: "[$1,$2]=$3.useState(!0),vcState=$self.useRenderedStreamVideoState(arguments[0].streamKey,arguments[0].fit)"
+                replace: "[$1,$2]=$3.useState(!0),vcState=$self.useRenderedStreamVideoState(arguments[0].vcStreamKey??arguments[0].streamKey,arguments[0].fit)"
             },
             {
                 match: /\(0,(\i\.\i)\)\((\i),"video",\i\)/,

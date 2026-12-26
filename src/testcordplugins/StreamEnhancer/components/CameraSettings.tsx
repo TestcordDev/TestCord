@@ -50,7 +50,7 @@ function CameraModalIcon({ style, className }: { style?: CSSProperties; classNam
 }
 
 // The preview's on/off is a plugin setting, so it stays as left across openings and restarts.
-function Preview({ deviceId }: { deviceId: string; }) {
+function Preview({ deviceId, deviceName }: { deviceId: string; deviceName?: string; }) {
     const video = useRef<HTMLVideoElement>(null);
     const { cameraPreview: on, noMirroredCamera } = streamEnhancerSettings.use(["cameraPreview", "noMirroredCamera"]);
     const [failed, setFailed] = useState(false);
@@ -60,15 +60,22 @@ function Preview({ deviceId }: { deviceId: string; }) {
         let stream: MediaStream | undefined;
         let live = true;
         setFailed(false);
-        navigator.mediaDevices.getUserMedia({ video: { deviceId: deviceId && deviceId !== "default" ? { exact: deviceId } : undefined }, audio: false })
-            .then(s => {
-                if (!live) return s.getTracks().forEach(t => t.stop());
-                stream = s;
-                if (video.current) video.current.srcObject = s;
-            })
-            .catch(() => { if (live) setFailed(true); });
+        const stripUsbId = (label: string) => label.replace(/\s+\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, "");
+        (async () => {
+            let webId: string | undefined;
+            if (deviceId && deviceId !== "default") {
+                const webDevices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+                const matched = webDevices.find(d => d.deviceId === deviceId)
+                    ?? (deviceName ? webDevices.find(d => d.label === deviceName || stripUsbId(d.label) === deviceName) : undefined);
+                webId = matched?.deviceId;
+            }
+            const s = await navigator.mediaDevices.getUserMedia({ video: webId ? { deviceId: { exact: webId } } : true, audio: false });
+            if (!live) return s.getTracks().forEach(t => t.stop());
+            stream = s;
+            if (video.current) video.current.srcObject = s;
+        })().catch(() => { if (live) setFailed(true); });
         return () => { live = false; stream?.getTracks().forEach(t => t.stop()); };
-    }, [on, deviceId]);
+    }, [on, deviceId, deviceName]);
 
     return (
         <>
@@ -183,7 +190,7 @@ const CameraSettings = ErrorBoundary.wrap(function CameraSettings({ modalProps }
                                     closeOnSelect={true}
                                 />
                             </Field>
-                            <Preview deviceId={current} />
+                            <Preview deviceId={current} deviceName={devices.find(d => d.id === current)?.name} />
                             <FormSwitch
                                 title="No Mirrored Camera"
                                 description="Shows your own camera the way others see it instead of as a mirror image."

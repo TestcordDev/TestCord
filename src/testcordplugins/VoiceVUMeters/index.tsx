@@ -535,8 +535,18 @@ async function syncSelfInput(conn: VoiceConnection) {
         };
         const nativeInputs = await engine.getAudioInputDevices();
         const selected = nativeInputs.find(device => device.id === deviceKey || device.originalId === deviceKey);
-        const device = inputs.find(input => input.deviceId === deviceKey || input.deviceId === selected?.originalId)
-            ?? inputs.find(input => input.label === selected?.name);
+        const stripUsbId = (label: string) => label.replace(/\s+\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, "");
+        const selectedName = selected?.name;
+        const innerDefaultName = selectedName?.match(/^Default \((.+)\)$/i)?.[1];
+        const targetName = innerDefaultName ?? selectedName;
+        const realInputs = inputs.filter(input => input.deviceId !== "default" && input.deviceId !== "communications");
+        const matchByName = (list: MediaDeviceInfo[], name: string) =>
+            list.find(input => input.label === name || stripUsbId(input.label) === name)
+            ?? list.find(input => stripUsbId(input.label.replace(/^(?:Default|Communications) - /i, "")) === name);
+        const device = (deviceKey !== "default"
+            ? inputs.find(input => input.deviceId === deviceKey || input.deviceId === selected?.originalId)
+            : undefined)
+            ?? (targetName ? matchByName(realInputs, targetName) ?? matchByName(inputs, targetName) : undefined);
         const id = device?.deviceId ?? (deviceKey === "default" ? "default" : null);
         if (!id) throw new Error("Selected Discord input cannot be matched to an audio capture device.");
         stream = await navigator.mediaDevices.getUserMedia({ audio: {
